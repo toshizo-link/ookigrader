@@ -208,17 +208,19 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
             ? "算出不可"
             : $"{ComputePercentage(report.EarnedPointsMilli, report.PossiblePointsMilli):0.0}%";
         canvas.Graphics.DrawString(
-            "合計",
+            report.CorrectnessOnly ? "正解数" : "合計",
             fonts.Small,
             new XSolidBrush(MutedInk),
             new XPoint(MarginLeft + 16, canvas.Y + 19));
         canvas.Graphics.DrawString(
-            $"{score} / {maximum} 点",
+            report.CorrectnessOnly
+                ? $"{report.Questions.Count(q => q.Outcome == "correct")} / {report.Questions.Count} 問"
+                : $"{score} / {maximum} 点",
             fonts.Score,
             new XSolidBrush(Accent),
             new XPoint(MarginLeft + 16, canvas.Y + 47));
         canvas.Graphics.DrawString(
-            $"得点率　{percentage}",
+            report.CorrectnessOnly ? $"正答率　{percentage}" : $"得点率　{percentage}",
             fonts.Body,
             new XSolidBrush(Ink),
             new XPoint(MarginLeft + 258, canvas.Y + 28));

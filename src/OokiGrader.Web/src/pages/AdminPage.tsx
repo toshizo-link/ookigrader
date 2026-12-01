@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useRuntimeCapabilities } from "../hooks/useRuntimeCapabilities";
 import { useSearchParams } from "../router";
 import { SchoolManagerMessageTemplates } from "./SchoolManagerMessageTemplates";
 import { Icon } from "../components/Icon";
@@ -19,7 +20,7 @@ import {
   Tabs,
 } from "../components/ui";
 import { useApiQuery } from "../hooks/useApiQuery";
-import { api, asPaged, newIdempotencyKey } from "../lib/api";
+import { api, ApiError, asPaged, newIdempotencyKey } from "../lib/api";
 import { aiFailureMessage } from "../lib/templateGeneration";
 import {
   formatBytes,
@@ -75,6 +76,8 @@ interface AiCapabilityProbeResult {
 }
 
 const geminiDefaultModel = "gemini-3.8-flash";
+const openRouterDefaultModel = "anthropic/claude-haiku-5.5";
+const terraModel = "openai/gpt-6.1-terra";
 const deepSeekV4FlashModel = "deepseek/deepseek-v4-flash";
 const retainedBatchOutputCode = "gemini_batch_probe_provider_managed_output";
 const retainedBatchOutputNotice = "確認用の出力ファイルはGemini側に残っています。";
@@ -921,6 +924,8 @@ function AiConfigurationView({
     typeof useApiQuery<PagedResponse<AiPricingSnapshot>>
   >;
 }) {
+  const capabilities = useRuntimeCapabilities();
+  const openRouterEnabled = capabilities.data?.ai.openRouterEnabled !== false;
   const connectionItems = connections.data?.items ?? [];
   const geminiConnection = connectionItems.find(
     (item) => item.provider === "geminiDirect",
@@ -933,9 +938,9 @@ function AiConfigurationView({
     connection?: AiConnection;
   }>();
   const [apiKey, setApiKey] = useState("");
-  const [modelId, setModelId] = useState(geminiDefaultModel);
+  const [modelId, setModelId] = useState(openRouterDefaultModel);
   const [initialGradingMediaResolution, setInitialGradingMediaResolution] = useState("medium");
-  const [timeoutSeconds, setTimeoutSeconds] = useState("75");
+  const [timeoutSeconds, setTimeoutSeconds] = useState("300");
   const [concurrencyLimit, setConcurrencyLimit] = useState("2");
   const [probingConnectionId, setProbingConnectionId] = useState<string>();
   const [probingBatch, setProbingBatch] = useState(false);
@@ -952,7 +957,7 @@ function AiConfigurationView({
       connection?.modelId || defaultModelForProvider(provider),
     );
     setInitialGradingMediaResolution(connection?.initialGradingMediaResolution ?? "medium");
-    setTimeoutSeconds(String(connection?.timeoutSeconds ?? 75));
+    setTimeoutSeconds(String(connection?.timeoutSeconds ?? (provider === "openRouter" ? 300 : 75)));
     setConcurrencyLimit(String(connection?.concurrencyLimit ?? 2));
     setError(undefined);
     setConnectionEditor({ provider, connection });
@@ -969,6 +974,7 @@ function AiConfigurationView({
     if (connectionEditor?.connection) return;
     setConnectionEditor({ provider });
     setModelId(defaultModelForProvider(provider));
+    setTimeoutSeconds(provider === "openRouter" ? "300" : "75");
     setError(undefined);
   }
 
@@ -977,7 +983,7 @@ function AiConfigurationView({
     const provider = connectionEditor.provider;
     const connection = connectionEditor.connection;
     const selectedModelId = modelId.trim();
-    const automaticSetup = provider === "geminiDirect";
+    const automaticSetup = !isDeepSeekV4Flash(selectedModelId);
     const replacingApiKey = apiKey.length > 0;
     setWorking(true);
     setMessage(undefined);
@@ -987,7 +993,7 @@ function AiConfigurationView({
         ...(replacingApiKey ? { apiKey } : {}),
         provider,
         modelId: selectedModelId,
-        ...(automaticSetup ? { initialGradingMediaResolution } : {}),
+        ...(supportsGradingResolution(provider, selectedModelId) ? { initialGradingMediaResolution } : {}),
         timeoutSeconds: Number(timeoutSeconds),
         concurrencyLimit: Number(concurrencyLimit),
         revision: connection?.revision,
@@ -1009,8 +1015,8 @@ function AiConfigurationView({
       setMessage(
         automaticSetup
           ? replacingApiKey
-            ? "Geminiの接続を確認して保存しました。ひな形作成と通常採点を利用できます。"
-            : "Geminiのモデルと接続設定を確認して保存しました。ひな形作成と通常採点を利用できます。"
+            ? `${aiProviderLabel(provider)}の接続を確認して保存しました。ひな形作成と通常採点を利用できます。`
+            : `${aiProviderLabel(provider)}のモデルと接続設定を確認して保存しました。ひな形作成と通常採点を利用できます。`
           : replacingApiKey
             ? "OpenRouterのAPIキーを保存しました。「再確認」を押して接続を確認してください。"
             : "OpenRouterのモデルと接続設定を保存しました。「再確認」を押して接続を確認してください。",
@@ -1050,7 +1056,7 @@ function AiConfigurationView({
         setMessage(
           connection.provider === "geminiDirect"
             ? "Geminiとの接続を確認しました。ひな形作成と通常採点を利用できます。"
-            : "OpenRouterとの接続と必要な機能を確認しました。既定のAI機能はGemini設定を使用します。",
+            : "OpenRouterとの接続を確認しました。使用中のモデルは「利用中のAI機能」で確認できます。",
         );
       } else if (isDeepSeekV4Flash(connection.modelId)) {
         setError(
@@ -1112,6 +1118,30 @@ function AiConfigurationView({
     }
   }
   const profileItems = profiles.data?.items ?? [];
+  const gradingConnectionId = profileItems.find((profile) => profile.active && profile.taskType === "initialGrading")?.connectionId;
+  const primaryProvider = !openRouterEnabled ? "geminiDirect"
+    : connectionItems.find((connection) => connection.id === gradingConnectionId)?.provider
+      ?? (geminiConnection && !openRouterConnection ? "geminiDirect" : "openRouter");
+  const alternateProvider = primaryProvider === "openRouter" ? "geminiDirect" : "openRouter";
+
+  function connectionCard(provider: AiProvider) {
+    const connection = provider === "openRouter" ? openRouterConnection : geminiConnection;
+    return (
+      <AiConnectionCard
+        provider={provider}
+        connection={connection}
+        loading={connectionLoading}
+        loadError={connections.status === "error" ? connections.error : undefined}
+        working={working}
+        probing={Boolean(connection && probingConnectionId === connection.id)}
+        onRetry={connections.reload}
+        onEdit={() => openConnectionEditor(provider, connection)}
+        onProbe={probeConnection}
+        onProbeBatch={provider === "geminiDirect" ? probeBatch : undefined}
+        probingBatch={probingBatch}
+      />
+    );
+  }
   const aiTasks = [
     "templateExtraction",
     "nameTranscription",
@@ -1132,9 +1162,9 @@ function AiConfigurationView({
       ) : null}
       <InlineAlert tone="info">
         <p>
-          Geminiがひな形作成と採点を補助します。AIの結果は、受付開始・答案確定前に先生が確認できます。
+          ひな形作成と採点に使うAIを設定します。AIの結果は、受付開始・答案確定前に先生が確認できます。
         </p>
-        {geminiConnection?.modelId === "gemini-3.8-flash" ? (
+        {primaryProvider === "geminiDirect" && geminiConnection?.modelId === "gemini-3.8-flash" ? (
           <p>
             ひな形作成と採点にはGemini 3.8 Flashを使います。氏名だけを読み取る場合は3.5 Flash-Liteを使います。
             3.8の利用上限に達すると3.5で処理を続け、上限の解除後は自動で3.8に戻ります。
@@ -1144,21 +1174,7 @@ function AiConfigurationView({
       </InlineAlert>
 
       <div className="admin-two-column">
-        <AiConnectionCard
-          provider="geminiDirect"
-          connection={geminiConnection}
-          loading={connectionLoading}
-          loadError={connections.status === "error" ? connections.error : undefined}
-          working={working}
-          probing={probingConnectionId === geminiConnection?.id}
-          onRetry={connections.reload}
-          onEdit={() =>
-            openConnectionEditor("geminiDirect", geminiConnection)
-          }
-          onProbe={probeConnection}
-          onProbeBatch={probeBatch}
-          probingBatch={probingBatch}
-        />
+        {connectionCard(primaryProvider)}
 
         <Card>
           <div className="card__header">
@@ -1208,31 +1224,10 @@ function AiConfigurationView({
         </Card>
       </div>
 
-      <details className="admin-advanced-details">
-        <summary>OpenRouter（任意設定）</summary>
-        <div className="stack">
-          <InlineAlert tone="info">
-            <p>
-              通常は既定のGeminiだけで運用できます。学校で別モデルを評価するときだけ、Geminiとは別の接続として追加してください。
-            </p>
-          </InlineAlert>
-          <AiConnectionCard
-            provider="openRouter"
-            connection={openRouterConnection}
-            loading={connectionLoading}
-            loadError={
-              connections.status === "error" ? connections.error : undefined
-            }
-            working={working}
-            probing={probingConnectionId === openRouterConnection?.id}
-            onRetry={connections.reload}
-            onEdit={() =>
-              openConnectionEditor("openRouter", openRouterConnection)
-            }
-            onProbe={probeConnection}
-          />
-        </div>
-      </details>
+      {openRouterEnabled && <details className="admin-advanced-details">
+        <summary>{aiProviderLabel(alternateProvider)}接続の設定</summary>
+        {connectionCard(alternateProvider)}
+      </details>}
 
       <Card>
         <div className="card__header">
@@ -1254,11 +1249,12 @@ function AiConfigurationView({
                 <tr>
                   <th>AI機能</th>
                   <th>状態</th>
+                  <th>使用モデル</th>
                 </tr>
               </thead>
               <tbody>
                 {aiTasks.map((taskType) => {
-                  const available = profileItems.some(
+                  const available = profileItems.find(
                     (profile) => {
                       const owningConnection = connectionItems.find(
                         (connection) => connection.id === profile.connectionId,
@@ -1282,6 +1278,7 @@ function AiConfigurationView({
                           {available ? "利用できます" : "APIキーを再設定"}
                         </Badge>
                       </td>
+                      <td>{available?.modelId ?? "—"}</td>
                     </tr>
                   );
                 })}
@@ -1290,6 +1287,11 @@ function AiConfigurationView({
           </div>
         )}
       </Card>
+
+      <details className="admin-advanced-details">
+        <summary>ひな形作成の詳細設定</summary>
+        <HaikuTemplatePassSettings />
+      </details>
 
       <details className="admin-advanced-details">
         <summary>利用量・費用の詳細設定</summary>
@@ -1338,13 +1340,11 @@ function AiConfigurationView({
             : "AI接続を追加"
         }
         description={
-          connectionEditor?.provider === "geminiDirect"
-            ? connectionEditor.connection
-              ? "保存済みのAPIキーを使ってモデルを確認します。APIキーを交換する場合だけ、新しいキーも入力してください。"
-              : "入力したキーをすぐに接続確認し、成功した場合だけ暗号化して保存します。"
+          isDeepSeekV4Flash(modelId)
+            ? "このモデルはテキスト専用です。キーを保存しても、ひな形作成と採点には利用できません。"
             : connectionEditor?.connection
-              ? "保存済みのAPIキーはそのまま利用できます。モデル変更後は「再確認」で接続を確認してください。"
-              : "APIキーを暗号化して保存します。保存後、「再確認」で接続を確認してください。"
+            ? "保存済みのAPIキーを使ってモデルを確認します。APIキーを交換する場合だけ、新しいキーも入力してください。"
+            : "入力したキーをすぐに接続確認し、成功した場合だけ暗号化して保存します。"
         }
         size="small"
         footer={
@@ -1370,15 +1370,7 @@ function AiConfigurationView({
                 Number(concurrencyLimit) > 16
               }
             >
-              {working
-                ? connectionEditor?.provider === "geminiDirect"
-                  ? "確認中…"
-                  : "保存中…"
-                : connectionEditor?.provider === "geminiDirect"
-                  ? "接続を確認して有効化"
-                  : connectionEditor?.connection && !apiKey
-                    ? "設定を保存"
-                    : "暗号化して保存"}
+              {working ? "確認中…" : isDeepSeekV4Flash(modelId) ? "暗号化して保存" : "接続を確認して有効化"}
             </Button>
           </>
         }
@@ -1391,12 +1383,12 @@ function AiConfigurationView({
             hint={
               connectionEditor?.connection
                 ? "既存接続の種類は変更できません。"
-                : "通常は既定のGeminiを選びます。"
+                : "新規設定の既定はOpenRouterです。"
             }
           >
             <select
               id="ai-connection-provider"
-              value={connectionEditor?.provider ?? "geminiDirect"}
+              value={connectionEditor?.provider ?? "openRouter"}
               disabled={Boolean(connectionEditor?.connection)}
               onChange={(event) =>
                 selectConnectionProvider(event.target.value as AiProvider)
@@ -1408,18 +1400,21 @@ function AiConfigurationView({
                   !connectionEditor?.connection && Boolean(geminiConnection)
                 }
               >
-                Gemini（既定）
+                Gemini
               </option>
               <option
                 value="openRouter"
                 disabled={
-                  !connectionEditor?.connection && Boolean(openRouterConnection)
+                  !openRouterEnabled || (!connectionEditor?.connection && Boolean(openRouterConnection))
                 }
               >
-                OpenRouter（任意）
+                OpenRouter（既定）
               </option>
             </select>
           </Field>
+          {gradingConnectionId && gradingConnectionId !== connectionEditor?.connection?.id && !isDeepSeekV4Flash(modelId) && (
+            <InlineAlert tone="info">有効化すると、以降のひな形作成と採点にこの接続を使います。</InlineAlert>
+          )}
           {connectionEditor?.provider === "openRouter" ? (
             <Field
               label="OpenRouterモデルID"
@@ -1431,11 +1426,16 @@ function AiConfigurationView({
                 id="ai-connection-model"
                 value={modelId}
                 onChange={(event) => setModelId(event.target.value)}
-                placeholder="google/gemini-3.1-flash-lite"
+                placeholder={openRouterDefaultModel}
+                list="openrouter-model-options"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
               />
+              <datalist id="openrouter-model-options">
+                <option value={openRouterDefaultModel}>Claude Haiku 5.5</option>
+                <option value={terraModel}>GPT-6.1 Terra</option>
+              </datalist>
             </Field>
           ) : (
             <Field
@@ -1455,7 +1455,7 @@ function AiConfigurationView({
               />
             </Field>
           )}
-          {connectionEditor?.provider === "geminiDirect" ? (
+          {supportsGradingResolution(connectionEditor?.provider, modelId) ? (
             <Field
               label="初回採点の画像解像度"
               htmlFor="ai-initial-grading-resolution"
@@ -1589,14 +1589,12 @@ function AiConnectionCard({
         <div>
           <div className="button-row">
             <h2>{providerLabel}接続</h2>
-            <Badge tone={provider === "geminiDirect" ? "accent" : "neutral"}>
-              {provider === "geminiDirect" ? "既定" : "任意"}
-            </Badge>
+            {provider === "openRouter" && <Badge tone="accent">新規設定の既定</Badge>}
           </div>
           <p>
             {provider === "geminiDirect"
-              ? "通常のひな形作成と採点に使う、推奨の接続です。"
-              : "学校が評価したOpenRouterモデルを必要な場合だけ追加します。"}
+              ? "Google AI StudioのAPIキーを使って接続します。"
+              : "1つのAPIキーで、ひな形作成と採点に使うモデルを選べます。"}
           </p>
         </div>
         <Button
@@ -1684,7 +1682,7 @@ function AiConnectionCard({
           description={
             provider === "geminiDirect"
               ? "学校が管理する公式Gemini APIキーを追加してください。"
-              : "任意設定です。追加しなくても既定のGeminiで運用できます。"
+              : "学校が管理するOpenRouterのAPIキーを追加してください。"
           }
         />
       )}
@@ -1705,6 +1703,79 @@ function CapabilityBadge({
     >
       {label}: {value === true ? "対応" : value === false ? "非対応" : "未確認"}
     </Badge>
+  );
+}
+
+function HaikuTemplatePassSettings() {
+  const settings = useApiQuery<{ haikuTemplatePassCount: number; revision: number }>(
+    "admin-haiku-template-passes",
+    (signal) => api.get("/admin/settings/site", undefined, signal),
+  );
+  const [selection, setSelection] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  if (settings.status === "loading") {
+    return <LoadingState label="ひな形の設定を読み込んでいます" />;
+  }
+  if (!settings.data || settings.status === "error") {
+    return <ErrorState error={settings.error} onRetry={settings.reload} />;
+  }
+  const { haikuTemplatePassCount, revision } = settings.data;
+
+  async function save() {
+    if (selection === null) return;
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      await api.patch("/admin/settings/site", { haikuTemplatePassCount: selection, revision });
+      setSelection(null);
+      setMessage("ひな形の作成・照合回数を保存しました。");
+      settings.reload();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 412) {
+        setSelection(null);
+        settings.reload();
+      }
+      setError(cause instanceof Error ? cause.message : "設定を保存できませんでした。");
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <div className="stack">
+      <Field
+        label="Haiku 5.5の作成・照合回数"
+        htmlFor="haiku-template-passes"
+        hint="模範解答のない問題では、Haikuが作った解答を元の用紙と照合します。照合を増やすと料金と時間が増えます。"
+      >
+        <select
+          id="haiku-template-passes"
+          value={selection ?? haikuTemplatePassCount}
+          disabled={saving}
+          onChange={(event) => {
+            setSelection(Number(event.target.value));
+            setMessage("");
+            setError("");
+          }}
+        >
+          <option value={1}>1回（作成のみ）</option>
+          <option value={2}>2回（作成1回＋照合1回）</option>
+          <option value={3}>3回（作成1回＋照合2回）</option>
+        </select>
+      </Field>
+      <div>
+        <Button
+          onClick={save}
+          disabled={saving || selection === null || selection === haikuTemplatePassCount}
+        >
+          {saving ? "保存中…" : "回数を保存"}
+        </Button>
+      </div>
+      {message && <InlineAlert tone="success">{message}</InlineAlert>}
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+    </div>
   );
 }
 
@@ -1859,7 +1930,7 @@ function AiPricingEditor({
   onSaved: (provider: AiProvider, modelId: string) => void;
 }) {
   const preferredConnection =
-    connections.find((item) => item.provider === "geminiDirect") ??
+    connections.find((item) => item.provider === "openRouter") ??
     connections[0];
   const [selectedConnectionId, setSelectedConnectionId] = useState(
     preferredConnection?.id ?? "",
@@ -2251,7 +2322,11 @@ function aiProviderLabel(provider?: AiProvider) {
 }
 
 function defaultModelForProvider(provider: AiProvider) {
-  return provider === "geminiDirect" ? geminiDefaultModel : "";
+  return provider === "geminiDirect" ? geminiDefaultModel : openRouterDefaultModel;
+}
+
+function supportsGradingResolution(provider: AiProvider | undefined, modelId: string) {
+  return provider === "geminiDirect" || (provider === "openRouter" && modelId.trim() === "openai/gpt-6.1-terra");
 }
 
 function isDeepSeekV4Flash(modelId: string) {

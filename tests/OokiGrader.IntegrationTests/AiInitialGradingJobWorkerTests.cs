@@ -18,6 +18,19 @@ namespace OokiGrader.IntegrationTests;
 
 public sealed class AiInitialGradingJobWorkerTests
 {
+    [Theory]
+    [InlineData(AiProviderCatalog.OpenRouterTerraModelId, true)]
+    [InlineData(AiProviderCatalog.OpenRouterHaikuModelId, true)]
+    [InlineData("openai/gpt-4.1-mini", false)]
+    public void NewOpenRouterGradingUsesBenchmarkedEncodingAndPreservesExistingKeys(string model, bool compact)
+    {
+        var key = InitialGradingWire.RequestKey("new", AiProviders.OpenRouter, model);
+        Assert.Equal(compact, InitialGradingWire.IsCompact(key));
+        Assert.Equal(compact, InitialGradingWire.IsCompact(InitialGradingWire.RetryKey("retry", key)));
+        Assert.False(InitialGradingWire.IsCompact(InitialGradingWire.RetryKey("retry", "grade_older")));
+        Assert.Equal("low", AiProviderCatalog.DefaultThinkingLevel(AiProviders.OpenRouter, model, AiTaskTypes.InitialGrading));
+    }
+
     [Fact]
     public void GradingSchemaAllowsOnlyTheSuppliedQuestionIdsWithoutMutatingSharedBundle()
     {

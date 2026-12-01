@@ -22,7 +22,8 @@ internal static class OrientationGatedTemplateExtractionValidator
         IReadOnlyCollection<TemplateExtractionPageManifest> suppliedPages,
         IReadOnlyDictionary<string, TemplateExtractionSourceEvidence> sources,
         long defaultPointsMilli,
-        long? targetTotalPointsMilli)
+        long? targetTotalPointsMilli,
+        bool correctnessOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedRequestKey);
         ArgumentNullException.ThrowIfNull(suppliedPages);
@@ -190,7 +191,8 @@ internal static class OrientationGatedTemplateExtractionValidator
             sources,
             defaultPointsMilli,
             targetTotalPointsMilli,
-            requireGradingRuleFlags: true);
+            requireGradingRuleFlags: true,
+            correctnessOnly: correctnessOnly);
         var expectedExtractionPages = suppliedPages
             .Select(page => string.Create(
                 CultureInfo.InvariantCulture,

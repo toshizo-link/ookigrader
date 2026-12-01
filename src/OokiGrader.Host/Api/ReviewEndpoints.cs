@@ -635,6 +635,7 @@ public static class ReviewEndpoints
                     ?? result.GradingRun.Submission.TestSession
                         .TemplateVersion.TestTemplate.Title,
                 testDate = result.GradingRun.Submission.TestSession.TestDate,
+                result.GradingRun.Submission.TestSession.TemplateVersion.CorrectnessOnly,
                 expectedAnswers = result.Question.AcceptedAnswers
                     .OrderBy(answer => answer.Id)
                     .Select(answer => answer.AnswerText)
@@ -704,6 +705,8 @@ public static class ReviewEndpoints
             .AsNoTracking()
             .Include(submission => submission.AssignedStudent)
             .Include(submission => submission.GradingRuns)
+            .Include(submission => submission.TestSession)
+                .ThenInclude(session => session.TemplateVersion)
             .Where(submission => submission.State == "ready_to_finalize"
                 && submission.FinalizedAt == null
                 && submission.VoidedAt == null
@@ -787,6 +790,7 @@ public static class ReviewEndpoints
                 studentNumber = submission.AssignedStudent?.StudentNumber,
                 submission.State,
                 totalEarnedPointsMilli = run.EarnedPointsMilli,
+                submission.TestSession.TemplateVersion.CorrectnessOnly,
                 totalPossiblePointsMilli = run.PossiblePointsMilli,
                 uploadedAt = submission.UploadCompletedAt,
                 submission.UpdatedAt,

@@ -53,7 +53,8 @@ internal static class TemplateExtractionResponseValidator
         IReadOnlyDictionary<string, TemplateExtractionSourceEvidence> sources,
         long defaultPointsMilli,
         long? targetTotalPointsMilli,
-        bool requireGradingRuleFlags = false)
+        bool requireGradingRuleFlags = false,
+        bool correctnessOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedRequestKey);
         ArgumentNullException.ThrowIfNull(sources);
@@ -188,7 +189,8 @@ internal static class TemplateExtractionResponseValidator
                     sources,
                     authoritativeSourcesExist,
                     defaultPointsMilli,
-                    requireGradingRuleFlags);
+                    requireGradingRuleFlags,
+                    correctnessOnly);
                 if (!questionKeys.Add(question.SourceKey))
                 {
                     question.ReviewIssues.Add(
@@ -411,7 +413,8 @@ internal static class TemplateExtractionResponseValidator
         IReadOnlyDictionary<string, TemplateExtractionSourceEvidence> sources,
         bool authoritativeSourcesExist,
         long defaultPointsMilli,
-        bool requireGradingRuleFlags)
+        bool requireGradingRuleFlags,
+        bool correctnessOnly)
     {
         RequireObject(element, "template_extract_question_invalid");
         var hasRequiresCompleteAnswer = element.TryGetProperty(
@@ -583,7 +586,7 @@ internal static class TemplateExtractionResponseValidator
             0,
             MaximumQuestionPointsMilli,
             "template_extract_points_invalid");
-        var resolvedPoints = suggestedPoints == 0
+        var resolvedPoints = correctnessOnly || suggestedPoints == 0
             ? defaultPointsMilli
             : suggestedPoints;
         var allowNonKanji = RequireBoolean(
@@ -616,7 +619,7 @@ internal static class TemplateExtractionResponseValidator
             50,
             1_000,
             "template_extract_warnings_invalid");
-        if (suggestedPoints == 0)
+        if (!correctnessOnly && suggestedPoints == 0)
         {
             warnings.Add("配点が読み取れなかったため、既定配点を使用しました。");
         }
@@ -897,7 +900,7 @@ internal static class TemplateExtractionResponseValidator
             // An answer box after a complete free-response question is a separate
             // writing field, even when the provider represents it with the same token.
             var text = questionText.AsSpan().TrimEnd();
-            if (questionType == "semantic_short_text" && explicitTargets == 1 && text.EndsWith(CanonicalBlankToken))
+            if (questionType is "semantic_short_text" or "subjective" && explicitTargets == 1 && text.EndsWith(CanonicalBlankToken))
             {
                 var prompt = text[..^CanonicalBlankToken.Length].TrimEnd();
                 if (!prompt.IsEmpty && prompt[^1] is '。' or '？' or '?' or '！' or '!')

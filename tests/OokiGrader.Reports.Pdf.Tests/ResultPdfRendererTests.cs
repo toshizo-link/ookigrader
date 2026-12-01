@@ -59,6 +59,13 @@ public sealed class ResultPdfRendererTests
         var pointsRequired = report with { AlwaysShowQuestionPoints = true };
         Assert.True(pointsRequired.ShowQuestionPoints);
         Assert.NotEqual(ResultReportSourceHasher.Compute(report), ResultReportSourceHasher.Compute(pointsRequired));
+        var binary = pointsRequired with { CorrectnessOnly = true };
+        Assert.False(binary.ShowQuestionPoints);
+        Assert.NotEqual(ResultReportSourceHasher.Compute(binary), ResultReportSourceHasher.Compute(pointsRequired));
+        var binaryPdf = renderer.Render(binary);
+        WriteDiagnosticPdf("correctness-only.pdf", binaryPdf.PdfBytes);
+        Assert.Equal(1, binaryPdf.PageCount);
+        Assert.Contains("<25CB>", UsedFontMappings(binaryPdf.PdfBytes), StringComparison.Ordinal);
 
         static ResultReportQuestion Answer(string label, string? answer, string model, string outcome, long points) =>
             new(label, $"設問{label}", answer, points, 1_000, outcome, false, null, [model]);

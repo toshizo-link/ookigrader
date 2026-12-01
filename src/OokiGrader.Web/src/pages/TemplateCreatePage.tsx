@@ -74,6 +74,7 @@ export function TemplateCreatePage() {
   const navigate = useNavigate();
   const [testType, setTestType] = useState<TestTypeSelection>("");
   const [subject, setSubject] = useState<SubjectSelection>("");
+  const [correctnessOnly, setCorrectnessOnly] = useState(false);
   const [answerStyle, setAnswerStyle] = useState<AnswerStyleSelection>("");
   const [uploaded, setUploaded] = useState<UploadedPdf>();
   const [batch, setBatch] = useState<TemplateGenerationBatch>();
@@ -215,6 +216,7 @@ export function TemplateCreatePage() {
         testType,
         subject,
         answerStyle: testType === "other" ? answerStyle || null : null,
+        ...(correctnessOnly ? { correctnessOnly: true } : {}),
         ...(source.sourceRowVersion !== undefined
           ? { expectedSourceRowVersion: source.sourceRowVersion }
           : {}),
@@ -355,6 +357,20 @@ export function TemplateCreatePage() {
             </select>
           </Field>
 
+          <Field label="配点" htmlFor="template-scoring">
+            <select
+              id="template-scoring"
+              value={correctnessOnly ? "binary" : "points"}
+              disabled={busy}
+              onChange={(event) => {
+                setCorrectnessOnly(event.target.value === "binary");
+                invalidatePlan();
+              }}
+            >
+              <option value="points">あり（点数で採点）</option>
+              <option value="binary">なし（正誤のみ）</option>
+            </select>
+          </Field>
           {testType === "other" ? (
             <Field
               label="問題形式"
@@ -552,6 +568,10 @@ export function TemplateCreatePage() {
             <div>
               <dt>教科</dt>
               <dd>{batch.subject}</dd>
+            </div>
+            <div>
+              <dt>配点</dt>
+              <dd>{correctnessOnly ? "なし（正誤のみ）" : "あり"}</dd>
             </div>
             {batch.testType === "other" ? (
               <div>

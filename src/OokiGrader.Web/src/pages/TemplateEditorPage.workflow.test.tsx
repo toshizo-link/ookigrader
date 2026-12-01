@@ -15,7 +15,7 @@ import type {
   TemplateValidation,
   TemplateVersionDetail,
 } from "../types";
-import { TemplateEditorPage } from "./TemplateEditorPage";
+import { loadTemplateEditor, TemplateEditorPage } from "./TemplateEditorPage";
 
 interface EditorFixture {
   template: TemplateSummary;
@@ -89,6 +89,54 @@ afterEach(() => {
 });
 
 describe("TemplateEditorPage autosave and publish recovery", () => {
+  it.each([true, false])("opens all 72 questions, including the last page (version includes questions: %s)", async (embedded) => {
+    const rows = Array.from({ length: 72 }, (_, index) =>
+      makeQuestion({ id: `q${index + 1}`, displayLabel: `問${index + 1}`, order: index + 1 }));
+    const fixture = makeEditorFixture(rows);
+    state.get.mockImplementation(async (path, query) => {
+      if (path.endsWith("/questions")) return query.cursor
+        ? { items: rows.slice(50), nextCursor: null }
+        : { items: rows.slice(0, 50), nextCursor: "more" };
+      if (path.includes("/versions/")) return { ...fixture.version, questions: embedded ? rows : undefined };
+      return fixture.template;
+    });
+    const loaded = await loadTemplateEditor("template-1", "version-1", new AbortController().signal);
+    state.editorData = loaded;
+    renderPage();
+    expect(await within(screen.getByLabelText("問題一覧")).findByText("72問")).toBeVisible();
+    expect(screen.getByRole("button", { name: /問72/ })).toBeVisible();
+    expect(state.get.mock.calls.filter(([path]) => path.endsWith("/questions"))).toHaveLength(embedded ? 0 : 2);
+  });
+
+  it("shows a shared page warning once and confirms only the chosen finding on its reviewed revision", async () => {
+    const message = "ページ1で検出した解答欄は67個ですが、採点単位が表す解答欄は71個です。";
+    const rows = state.editorData!.questions.map(question => ({
+      ...question,
+      warnings: [`[template.answer_slot_inventory_mismatch] ${message}`, `[question.answer_slot_inventory_mismatch] ${message}`],
+    }));
+    state.editorData = makeEditorFixture(rows);
+    const issue = { code: "template.answer_slot_inventory_mismatch", message, blocking: true };
+    state.post.mockResolvedValueOnce({
+      valid: false, revision: 9, issues: [issue, ...rows.map(question => ({
+        ...issue, code: "question.answer_slot_inventory_mismatch", questionId: question.id,
+      }))],
+    }).mockResolvedValueOnce({ valid: true, revision: 10, issues: [] });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      renderPage();
+      fireEvent.click(screen.getByRole("button", { name: "受付を開始" }));
+      expect(await screen.findByText("受付開始前の確認（1件）")).toBeVisible();
+      expect(screen.getAllByText(message)).toHaveLength(1);
+      expect(screen.getByText("該当する2問")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "原本と照合して解答欄を確認" }));
+      await waitFor(() => expect(state.post).toHaveBeenCalledWith(
+        expect.stringContaining(":confirmExtractionFinding"),
+        { code: issue.code, message, revision: 9 },
+        expect.objectContaining({ etag: '"rev-9"' })));
+    } finally {
+      confirm.mockRestore();
+    }
+  });
   it("autosaves edits as verified without a separate save or confirm action", async () => {
     const first = state.editorData!.questions[0]!;
     state.editorData = makeEditorFixture([first]);
@@ -269,7 +317,7 @@ describe("TemplateEditorPage autosave and publish recovery", () => {
 
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "AI警告を解決済みにする",
+        name: "この問題を確認済みにする",
       }),
     );
 
@@ -285,7 +333,7 @@ describe("TemplateEditorPage autosave and publish recovery", () => {
     );
     expect(
       screen.queryByRole("button", {
-        name: "AI警告を解決済みにする",
+        name: "この問題を確認済みにする",
       }),
     ).not.toBeInTheDocument();
   });

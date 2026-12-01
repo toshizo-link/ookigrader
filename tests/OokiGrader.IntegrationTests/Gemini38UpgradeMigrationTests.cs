@@ -216,7 +216,7 @@ public sealed class Gemini38UpgradeMigrationTests
     }
 
     [Fact]
-    public async Task UpgradeReplacesActiveAlternateProviderForAllDefaultTasks()
+    public async Task UpgradePreservesExplicitOpenRouterSelectionAndUpdatesRemainingGeminiTasks()
     {
         await using var fixture = await Fixture.CreateAsync("gemini-3.5-flash-lite");
         await using var db = fixture.CreateDbContext();
@@ -249,7 +249,12 @@ public sealed class Gemini38UpgradeMigrationTests
         db.ChangeTracker.Clear();
         Assert.Equal(alternateBefore, JsonSerializer.Serialize(await db.AiConnections
             .AsNoTracking().SingleAsync(item => item.Id == alternate.Id)));
-        await AssertCurrentProfilesAsync(db, fixture.Catalog, active: true);
+        var activeProfiles = await db.AiTaskProfiles.AsNoTracking()
+            .Where(item => item.Active).ToListAsync();
+        Assert.Equal(alternate.Id, activeProfiles.Single(item =>
+            item.TaskType == AiTaskTypes.TemplateExtraction).AiConnectionId);
+        Assert.All(activeProfiles.Where(item => item.AiConnectionId != alternate.Id),
+            item => Assert.Equal("gemini-3.8-flash", item.ModelId));
         Assert.Equal(4, await db.AiTaskProfiles.CountAsync(item => item.Active));
     }
 

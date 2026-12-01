@@ -115,6 +115,7 @@ internal sealed class BulkTranscriptArchiveWriter : IAsyncDisposable
             source.Document.TestTitle,
             source.Document.EarnedPointsMilli,
             source.Document.PossiblePointsMilli,
+            source.Document.CorrectnessOnly,
             frozen.SubmissionId,
             frozen.ResultSourceRevision,
             frozen.TemplateVersionNumber,
@@ -144,8 +145,9 @@ internal sealed class BulkTranscriptArchiveWriter : IAsyncDisposable
             leaveOpen: false))
         {
             writer.NewLine = "\n";
-            await writer.WriteLineAsync(
-                "生徒番号,生徒名,実施日,テスト名,得点,満点,得点率,答案ID,結果改訂,採点基準版,結果ハッシュ,状態,PDFファイル")
+            var hasCorrectnessOnly = _manifest.Any(row => row.CorrectnessOnly);
+            var header = "生徒番号,生徒名,実施日,テスト名,得点,満点,得点率,答案ID,結果改訂,採点基準版,結果ハッシュ,状態,PDFファイル";
+            await writer.WriteLineAsync(hasCorrectnessOnly ? header + ",正解数,問題数,正答率" : header)
                 .ConfigureAwait(false);
             foreach (var row in _manifest)
             {
@@ -161,9 +163,9 @@ internal sealed class BulkTranscriptArchiveWriter : IAsyncDisposable
                     row.StudentName,
                     row.TestDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty,
                     row.TestTitle,
-                    FormatPoints(row.EarnedPointsMilli),
-                    FormatPoints(row.PossiblePointsMilli),
-                    percentage,
+                    row.CorrectnessOnly ? string.Empty : FormatPoints(row.EarnedPointsMilli),
+                    row.CorrectnessOnly ? string.Empty : FormatPoints(row.PossiblePointsMilli),
+                    row.CorrectnessOnly ? string.Empty : percentage,
                     row.SubmissionId,
                     row.ResultSourceRevision.ToString(CultureInfo.InvariantCulture),
                     row.TemplateVersionNumber.ToString(CultureInfo.InvariantCulture),
@@ -171,6 +173,13 @@ internal sealed class BulkTranscriptArchiveWriter : IAsyncDisposable
                     "finalized",
                     row.EntryName,
                 };
+                if (hasCorrectnessOnly)
+                {
+                    cells = [.. cells,
+                        row.CorrectnessOnly ? FormatPoints(row.EarnedPointsMilli) : string.Empty,
+                        row.CorrectnessOnly ? FormatPoints(row.PossiblePointsMilli) : string.Empty,
+                        row.CorrectnessOnly ? percentage : string.Empty];
+                }
                 await writer.WriteLineAsync(string.Join(',', cells.Select(CsvCell)))
                     .ConfigureAwait(false);
             }
@@ -472,6 +481,7 @@ internal sealed class BulkTranscriptArchiveWriter : IAsyncDisposable
         string TestTitle,
         long EarnedPointsMilli,
         long PossiblePointsMilli,
+        bool CorrectnessOnly,
         string SubmissionId,
         long ResultSourceRevision,
         int TemplateVersionNumber,

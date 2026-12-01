@@ -22,14 +22,10 @@ public sealed partial class OpenRouterClient(HttpClient httpClient)
     private const int MaximumRequestBytes = 25 * 1024 * 1024;
     private const int MaximumResponseBytes = 8 * 1024 * 1024;
     private const int MaximumErrorResponseBytes = 64 * 1024;
-    private static readonly byte[] ProbePng =
-    [
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
-        0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
-        0, 0, 0, 13, 73, 68, 65, 84, 8, 215, 99, 248, 255, 255, 255,
-        127, 0, 9, 251, 3, 253, 42, 134, 227, 138, 0, 0, 0, 0, 73,
-        69, 78, 68, 174, 66, 96, 130,
-    ];
+    private static readonly byte[] ProbePng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAYElEQVR4nO3PQQ0AIBDA" +
+        "MMC/50MEj4ZkVbDtmVk/OzrgVQNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNa" +
+        "A1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgPaBXKqA31N0fbGAAAAAElFTkSuQmCC");
 
     public string Provider => AiProviders.OpenRouter;
 
@@ -190,7 +186,7 @@ public sealed partial class OpenRouterClient(HttpClient httpClient)
             SystemInstruction =
                 "The image is synthetic test data. Output only the requested schema.",
             UserInstruction =
-                "Inspect the one-pixel image and return {\"ok\":true}.",
+                "Inspect the synthetic image and return {\"ok\":true}.",
             Media =
             [
                 new AiMediaPart(
@@ -285,9 +281,20 @@ public sealed partial class OpenRouterClient(HttpClient httpClient)
             writer.WriteString("type", "text");
             writer.WriteString("text", request.UserInstruction);
             writer.WriteEndObject();
+            // Terra accepts OpenAI image detail rather than Gemini's mediaResolution.
+            // Preserve fine writing on a dense answer sheet with high detail at the default setting.
+            var imageDetail = modelId == AiProviderCatalog.OpenRouterTerraModelId && request.TaskType == AiTaskTypes.InitialGrading
+                ? request.MediaResolution switch
+                {
+                    "MEDIA_RESOLUTION_LOW" => "low",
+                    "MEDIA_RESOLUTION_MEDIUM" => "high",
+                    "MEDIA_RESOLUTION_HIGH" => "original",
+                    _ => null,
+                }
+                : null;
             for (var index = 0; index < request.Media.Count; index++)
             {
-                WriteMedia(writer, request.Media[index], index);
+                WriteMedia(writer, request.Media[index], index, imageDetail);
             }
 
             writer.WriteEndArray();
@@ -377,7 +384,8 @@ public sealed partial class OpenRouterClient(HttpClient httpClient)
     private static void WriteMedia(
         Utf8JsonWriter writer,
         AiMediaPart media,
-        int index)
+        int index,
+        string? imageDetail)
     {
         writer.WriteStartObject();
         if (media.MimeType == "application/pdf")
@@ -397,6 +405,7 @@ public sealed partial class OpenRouterClient(HttpClient httpClient)
             writer.WriteString("type", "image_url");
             writer.WritePropertyName("image_url");
             writer.WriteStartObject();
+            if (imageDetail is not null) writer.WriteString("detail", imageDetail);
             writer.WritePropertyName("url");
             WriteDataUri(writer, media);
             writer.WriteEndObject();

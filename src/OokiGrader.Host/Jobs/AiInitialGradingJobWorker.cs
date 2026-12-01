@@ -1157,7 +1157,11 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
             request.RequestKey,
             inputManifestHash,
             profile.MaxOutputTokens,
-            ToMediaResolution(profile.MediaResolution),
+            // Terra profiles created before detail support stored "high" for every connection.
+            // New compact runs honor the saved connection setting, including its default medium.
+            ToMediaResolution(profile.Active && profile.ModelId == AiProviderCatalog.OpenRouterTerraModelId
+                && InitialGradingWire.IsCompact(request.RequestKey)
+                    ? profile.AiConnection.InitialGradingMediaResolution : profile.MediaResolution),
             batchSnapshot is null && profile.Active ? AiProviderRuntime.CurrentProviderThinkingLevel(profile)
                 : AiProviderRuntime.ToProviderThinkingLevel(profile.ThinkingLevel),
             profile.AiConnection.SecretReference,
@@ -1259,6 +1263,8 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
             .ThenBy(item => item.Id, StringComparer.Ordinal)
             .ToArray();
         var conservativeInstruction = CreateUserInstruction(
+            // Retain historical chunk boundaries for OpenRouter, including queued verbose requests.
+            // The compact encoding used for new supported models fits inside this estimate.
             InitialGradingWire.RequestKey(new string('0', 26), provider),
             questions,
             maximumInstructionArtifacts,
@@ -3237,7 +3243,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         {
             Id = id,
             RequestKey = previousRequestKey is null
-                ? InitialGradingWire.RequestKey(id, profile.AiConnection.Provider)
+                ? InitialGradingWire.RequestKey(id, profile.AiConnection.Provider, profile.ModelId)
                 : InitialGradingWire.RetryKey(id, previousRequestKey),
             GradingMode = gradingMode,
             AiTaskProfileId = profile.Id,

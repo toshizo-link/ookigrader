@@ -763,8 +763,10 @@ function GradeReview({
               </p>
             </div>
             <div>
-              <span>配点</span>
-              <strong>{formatPoints(selected.maxPointsMilli)}点</strong>
+              {selected.correctnessOnly ? <Badge tone="neutral">正誤のみ</Badge> : <>
+                <span>配点</span>
+                <strong>{formatPoints(selected.maxPointsMilli)}点</strong>
+              </>}
               {selected.kanjiRequired ? (
                 <Badge tone="warning">漢字必須</Badge>
               ) : null}
@@ -811,14 +813,20 @@ function GradeReview({
               <div className="proposed-grade">
                 <span>提案</span>
                 <StatusBadge status={selected.proposedOutcome} />
-                <Score
+                {!selected.correctnessOnly && <Score
                   compact
                   earned={formatPoints(selected.proposedPointsMilli)}
                   possible={formatPoints(selected.maxPointsMilli)}
-                />
+                />}
                 {selected.reason ? <small>{selected.reason}</small> : null}
               </div>
-              <fieldset>
+              {selected.correctnessOnly ? <fieldset>
+                <legend>判定</legend>
+                <div className="quick-score-buttons">
+                  <button type="button" aria-pressed={points === 1} onClick={() => setPoints(1)}>正解</button>
+                  <button type="button" aria-pressed={points === 0} onClick={() => setPoints(0)}>不正解</button>
+                </div>
+              </fieldset> : <fieldset>
                 <legend>点数</legend>
                 <div className="quick-score-buttons">
                   {Array.from(
@@ -857,7 +865,7 @@ function GradeReview({
                     <span>点</span>
                   </label>
                 </div>
-              </fieldset>
+              </fieldset>}
               <Field label="変更理由" htmlFor="override-reason" required>
                 <select
                   id="override-reason"
@@ -867,7 +875,7 @@ function GradeReview({
                 >
                   <option value="accepted_equivalent">別表記を正解と判断</option>
                   <option value="transcription_corrected">読み取りを修正</option>
-                  <option value="partial_credit">部分点</option>
+                  {!selected.correctnessOnly && <option value="partial_credit">部分点</option>}
                   <option value="rubric_corrected">採点基準を修正</option>
                   <option value="scan_crop_issue">画像・読み取りの問題</option>
                   <option value="teacher_judgment">先生の判断</option>
@@ -1028,6 +1036,7 @@ function FinalizeReview({
               <Score
                 compact
                 earned={formatPoints(item.totalEarnedPointsMilli)}
+                unit={item.correctnessOnly ? "問" : "点"}
                 possible={formatPoints(item.totalPossiblePointsMilli)}
               />
               <Icon name="chevronRight" />
@@ -1058,6 +1067,7 @@ function FinalizeReview({
               </div>
               <Score
                 earned={formatPoints(detail.data.totalEarnedPointsMilli)}
+                unit={detail.data.correctnessOnly ? "問" : "点"}
                 possible={formatPoints(detail.data.totalPossiblePointsMilli)}
               />
             </div>

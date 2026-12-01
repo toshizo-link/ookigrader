@@ -14,8 +14,10 @@ internal static class InitialGradingWire
     internal static bool IsCompact(string key) =>
         key.StartsWith(CompactPrefix, StringComparison.Ordinal);
 
-    internal static string RequestKey(string id, string provider) =>
-        (provider == AiProviders.GeminiDirect ? CompactPrefix : "grade_") + id;
+    internal static string RequestKey(string id, string provider, string? modelId = null) =>
+        (provider == AiProviders.GeminiDirect || (provider == AiProviders.OpenRouter
+            && modelId is AiProviderCatalog.OpenRouterTerraModelId or AiProviderCatalog.OpenRouterHaikuModelId)
+            ? CompactPrefix : "grade_") + id;
 
     internal static string RetryKey(string id, string previousKey) =>
         (IsCompact(previousKey) ? CompactPrefix : "grade_") + id;

@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using OokiGrader.Application.Identifiers;
 using OokiGrader.Contracts;
 using OokiGrader.Domain.Grading;
+using OokiGrader.Domain.Templates;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
 
@@ -921,6 +922,7 @@ public static class StudentsEndpoints
                 submissionId = submission.Id,
                 testDate = submission.TestSession.TestDate,
                 finalizedAt = submission.FinalizedAt!.Value,
+                submission.TestSession.TemplateVersion.GenerationProfileJson,
                 testTitle = submission.TestSession.TitleOverride
                     ?? submission.TestSession.TemplateTitleSnapshot
                     ?? submission.TestSession.TemplateVersion.TestTemplate.Title,
@@ -977,6 +979,7 @@ public static class StudentsEndpoints
             point.testDate,
             progressDate = point.testDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(point.finalizedAt, tokyo).Date),
             point.testTitle,
+            correctnessOnly = TemplateGenerationProfile.UsesCorrectnessOnly(point.GenerationProfileJson),
             point.earnedPointsMilli,
             point.possiblePointsMilli,
             percentageBasisPoints = point.possiblePointsMilli == 0

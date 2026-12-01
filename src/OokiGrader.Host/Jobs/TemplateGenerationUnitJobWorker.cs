@@ -45,8 +45,7 @@ public sealed record TemplateGenerationUnitJobWorkerOptions
 
 /// <summary>
 /// Extracts each template unit once and applies any page rotations locally.
-/// Dense embedded blanks additionally receive one independent inventory audit
-/// and at most one source-grounded reconciliation, each budgeted and recorded.
+/// Eligible Haiku drafts can be checked against the source before publication.
 /// </summary>
 public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
 {
@@ -158,6 +157,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                     rotationsWereApplied: false,
                     retryOfRequestId: null,
                     credential.Utf8Bytes,
+                    slotRepairInstruction: null,
                     cancellationToken)
                 .ConfigureAwait(false);
             var providerCallCount = first.ProviderCallMade ? 1 : 0;
@@ -171,7 +171,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 ClearMedia(currentMedia);
                 currentMedia = await ExtractDerivedAsync(claim, applied, cancellationToken).ConfigureAwait(false);
                 selected = await ExecuteAttemptAsync(claim, currentMedia, attemptNumber: 2, rotationsWereApplied: true,
-                    retryOfRequestId: first.RequestId, credential.Utf8Bytes, cancellationToken).ConfigureAwait(false);
+                    retryOfRequestId: first.RequestId, credential.Utf8Bytes, slotRepairInstruction: null, cancellationToken).ConfigureAwait(false);
                 if (selected.ProviderCallMade) providerCallCount++;
             }
 
@@ -181,7 +181,18 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 throw new UnitJobException("TEMPLATE_EXTRACTION_FAILED");
             }
 
+            var repaired = await RepairAnswerSlotsAsync(claim, selected, currentMedia,
+                first.Extraction.Action == TemplateExtractionAction.Rotate, credential.Utf8Bytes, cancellationToken)
+                .ConfigureAwait(false);
+            selected = repaired.Selected;
+            providerCallCount += repaired.ProviderCalls;
+            var extraction = selected.Extraction.Extraction!;
+            var reviewAnswers = claim.HaikuTemplatePassCount > 1
+                && !repaired.Replaced
+                && !HasSlotErrors(extraction)
+                && HaikuTemplateAnswerReview.IsEligible(claim.Connection.Provider, claim.Connection.ModelId, extraction);
             var reported = ToOriginalPageRotations(claim.Profile, selected.Instruction.Pages, selected.Extraction.Orientation);
+            if (first.Extraction.Action != TemplateExtractionAction.Rotate) applied = reported;
             if (reported.Values.Any(degrees => degrees != 0))
             {
                 if (first.Extraction.Action == TemplateExtractionAction.Rotate)
@@ -192,7 +203,19 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 ClearMedia(currentMedia);
                 currentMedia = await ExtractDerivedAsync(claim,
                     applied.Values.Any(degrees => degrees != 0) ? applied : new Dictionary<int, int>(),
-                    cancellationToken, forProvider: false).ConfigureAwait(false);
+                    cancellationToken, forProvider: reviewAnswers).ConfigureAwait(false);
+            }
+            if (reviewAnswers)
+            {
+                // A complete PDF is used when the full set of separate page images exceeds
+                // the per-request media limit. Never omit a source page from the review.
+                IReadOnlyList<AiMediaPart> reviewMedia = currentMedia.ReviewPageImages.Count == currentMedia.PageCount
+                    ? currentMedia.ReviewPageImages.Select(page => new AiMediaPart(page.MimeType, page.Bytes, page.Sha256)).ToArray()
+                    : [new AiMediaPart("application/pdf", currentMedia.Bytes, currentMedia.Sha256)];
+                var reviewed = await ReviewAnswersAsync(claim, extraction, selected.RequestId, reviewMedia,
+                    claim.HaikuTemplatePassCount, credential.Utf8Bytes, cancellationToken).ConfigureAwait(false);
+                extraction = reviewed.Extraction;
+                providerCallCount += reviewed.ProviderCalls;
             }
             var confidenceById = selected.Extraction.Orientation.ToDictionary(page => page.PageId, page => page.Confidence);
             var appliedRotations = applied.Values.Any(degrees => degrees != 0)
@@ -205,8 +228,9 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             var success = await PersistSuccessAsync(
                     claim,
                     currentMedia,
-                    selected.Extraction.Extraction,
+                    extraction,
                     appliedRotations,
+                    selected.RequestId,
                     providerCallCount,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -488,6 +512,20 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             }
 
             var taskProfile = selection.Profile;
+            var passCount = 1;
+            if (HaikuTemplateAnswerReview.IsSupportedModel(taskProfile.AiConnection.Provider, taskProfile.AiConnection.ModelId))
+            {
+                // Snapshot the setting once so a lease recovery finishes the same number of passes.
+                passCount = payload.HaikuTemplatePassCount ?? await db.SiteSettings.AsNoTracking()
+                    .Where(settings => settings.Id == "site")
+                    .Select(settings => (int?)settings.HaikuTemplatePassCount)
+                    .SingleOrDefaultAsync(token).ConfigureAwait(false) ?? 2;
+                if (passCount is < 1 or > 3) throw new UnitJobException("AI_PROFILE_MISSING");
+                if (payload.HaikuTemplatePassCount is null)
+                {
+                    job.PayloadJson = JsonSerializer.Serialize(payload with { HaikuTemplatePassCount = passCount }, JsonOptions);
+                }
+            }
 
             var sourceReference = await db.FileReferences
                 .AsNoTracking()
@@ -550,6 +588,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 taskProfile.MaxOutputTokens,
                 ToMediaResolution(taskProfile.MediaResolution),
                 AiProviderRuntime.CurrentProviderThinkingLevel(taskProfile),
+                passCount,
                 taskProfile.AiConnection.SecretReference,
                 taskProfile.AiConnection.CredentialRevision,
                 taskProfile.AiConnection.UpdatedAt,
@@ -580,7 +619,10 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                         claim.Source.Extension),
                     cancellationToken)
                 .ConfigureAwait(false);
-            var derived = await _pageRangeExtractor.ExtractForProviderAsync(
+            var derived = forProvider && claim.HaikuTemplatePassCount > 1
+                ? await _pageRangeExtractor.ExtractWithReviewPagesAsync(source, "source.pdf", claim.Profile.FirstPage,
+                    claim.Profile.LastPage, rotations, _options.MaximumProviderMediaBytes, cancellationToken).ConfigureAwait(false)
+                : await _pageRangeExtractor.ExtractForProviderAsync(
                     source,
                     "source.pdf",
                     claim.Profile.FirstPage,
@@ -600,6 +642,13 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 throw new UnitJobException("DERIVED_SOURCE_FAILED");
             }
 
+            if (forProvider && TemplateExtractionInstructionBuilder.UsesSharedFillBlankPassages(
+                    claim.Profile, claim.Connection.ModelId))
+            {
+                // The derived PDF is rasterized. Read printed text from the original upload.
+                var printed = PdfSourceText.Read(source, claim.Profile.FirstPage, claim.Profile.LastPage, cancellationToken);
+                if (printed.Count > 0) derived = derived with { SourcePageTexts = printed };
+            }
             return derived;
         }
         catch (PreprocessingException exception)
@@ -619,6 +668,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
     {
         CryptographicOperations.ZeroMemory(media.Bytes);
         foreach (var view in media.BookSpreadDetails) CryptographicOperations.ZeroMemory(view.Image.Bytes);
+        foreach (var page in media.ReviewPageImages) CryptographicOperations.ZeroMemory(page.Bytes);
     }
 
     private static BuiltTemplateExtractionInstruction WithBookSpreadDetails(
@@ -650,6 +700,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         bool rotationsWereApplied,
         string? retryOfRequestId,
         ReadOnlyMemory<byte> credentialUtf8,
+        string? slotRepairInstruction,
         CancellationToken cancellationToken)
     {
         var preparation = await PrepareAiAttemptAsync(
@@ -658,17 +709,18 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 attemptNumber,
                 rotationsWereApplied,
                 retryOfRequestId,
+                slotRepairInstruction,
                 cancellationToken)
             .ConfigureAwait(false);
         if (preparation.ReusedValidatedResponseJson is not null)
         {
             using var document = JsonDocument.Parse(
                 preparation.ReusedValidatedResponseJson);
-            var reused = ValidateEnvelope(
+            var reused = ValidateProviderResponse(
                 document.RootElement,
-                preparation.RequestKey,
-                preparation.Instruction,
-                claim.Profile);
+                preparation,
+                claim.Profile,
+                media);
             return new AttemptResult(
                 preparation.RequestId,
                 preparation.Instruction,
@@ -683,12 +735,14 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             claim.Bundle.SchemaVersion,
             claim.Bundle.SystemInstruction,
             preparation.Instruction.UserInstruction,
-            claim.Bundle.ResponseJsonSchema,
+            preparation.Instruction.UsesSharedPassages
+                ? HaikuFillBlankPassages.Schema(claim.Bundle.ResponseJsonSchema)
+                : claim.Bundle.ResponseJsonSchema,
             [new AiMediaPart("application/pdf", media.Bytes, media.Sha256),
                 .. media.BookSpreadDetails.Select(view => new AiMediaPart(view.Image.MimeType, view.Image.Bytes, view.Image.Sha256))],
             claim.MaxOutputTokens,
             claim.MediaResolution,
-            claim.ThinkingLevel);
+            claim.ThinkingLevel) { RetryServiceFailures = slotRepairInstruction is null };
         AiProviderResponse response;
         try
         {
@@ -731,7 +785,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                     "AI_STRUCTURED_OUTPUT_INVALID",
                     cancellationToken)
                 .ConfigureAwait(false);
-            throw new UnitJobException("AI_STRUCTURED_OUTPUT_INVALID");
+            throw new UnitJobException("AI_STRUCTURED_OUTPUT_INVALID", providerCallMade: true);
         }
 
         var responseJson = response.StructuredOutput.GetRawText();
@@ -743,17 +797,17 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                     "AI_STRUCTURED_OUTPUT_INVALID",
                     cancellationToken)
                 .ConfigureAwait(false);
-            throw new UnitJobException("AI_STRUCTURED_OUTPUT_INVALID");
+            throw new UnitJobException("AI_STRUCTURED_OUTPUT_INVALID", providerCallMade: true);
         }
 
         OrientationGatedTemplateExtraction extraction;
         try
         {
-            extraction = ValidateEnvelope(
+            extraction = ValidateProviderResponse(
                 response.StructuredOutput,
-                preparation.RequestKey,
-                preparation.Instruction,
-                claim.Profile);
+                preparation,
+                claim.Profile,
+                media);
             if (extraction.Action != TemplateExtractionAction.Extract)
             {
                 throw new InvalidDataException("ORIENTATION_RESPONSE_INVALID");
@@ -772,7 +826,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                     code,
                     cancellationToken)
                 .ConfigureAwait(false);
-            throw new UnitJobException(code, exception);
+            throw new UnitJobException(code, exception, providerCallMade: true);
         }
 
         await PersistAttemptSuccessAsync(
@@ -794,6 +848,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         int attemptNumber,
         bool rotationsWereApplied,
         string? retryOfRequestId,
+        string? slotRepairInstruction,
         CancellationToken cancellationToken) =>
         _writeCoordinator.ExecuteAsync(async token =>
         {
@@ -810,7 +865,9 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 .SingleOrDefaultAsync(item => item.Id == claim.UnitId, token)
                 .ConfigureAwait(false)
                 ?? throw new UnitJobException("SOURCE_CHANGED");
-            if (attemptNumber is < 1 or > 2
+            var isSlotRepair = slotRepairInstruction is not null;
+            if (job.LeaseOwner != _workerId || unit.ExtractionJobId != job.Id
+                || (isSlotRepair ? attemptNumber is < 2 or > 1 + MaximumSlotRepairs : attemptNumber is < 1 or > 2)
                 || unit.Status is not (
                     TemplateGenerationUnitStatus.Generating
                     or TemplateGenerationUnitStatus.RetryingAfterRotation))
@@ -818,12 +875,13 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 throw new UnitJobException("SOURCE_CHANGED");
             }
 
+            var purpose = isSlotRepair ? SlotRepairPurpose : AiTaskTypes.TemplateExtraction;
             var unitAttempts = db.AiRequests
                 .AsNoTracking()
                 .Include(item => item.AiTaskProfile)
                 .Where(item => item.EntityType == "template_generation_unit"
                     && item.EntityId == claim.UnitId
-                    && item.Purpose == AiTaskTypes.TemplateExtraction
+                    && item.Purpose == purpose
                     && item.AttemptNumber == attemptNumber);
             var prefix = GetGenerationRunRequestKeyPrefix(claim.JobId);
             var existing = await unitAttempts
@@ -833,7 +891,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 .FirstOrDefaultAsync(token)
                 .ConfigureAwait(false);
             var currentRun = existing is not null;
-            if (!currentRun && claim.PreviousFailedJobId is not null)
+            if (!currentRun && !isSlotRepair && claim.PreviousFailedJobId is not null)
             {
                 // Older versions could fail a later audit after saving a usable extraction.
                 existing = await unitAttempts
@@ -855,26 +913,8 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             if (existing?.State == "succeeded" && existing.ValidatedResponseJson is { } json
                 && json.Length <= _options.MaximumStoredResponseCharacters && existing.AcceptedResponseHash == Sha256(json))
             {
-                var originalInstruction = TemplateExtractionInstructionBuilder.Build(
-                    existing.RequestKey,
-                    claim.UnitId,
-                    claim.Profile,
-                    rotationsWereApplied);
-                var existingInstruction = WithBookSpreadDetails(originalInstruction, media);
-                var matchesInput = MatchesUnitInput(existing, claim, media, existingInstruction);
-                if (!matchesInput && media.BookSpreadDetails.Count > 0)
-                {
-                    // Already-dispatched jobs may have used only the original PDF.
-                    existingInstruction = originalInstruction;
-                    matchesInput = MatchesUnitInput(existing, claim, media, existingInstruction);
-                }
-                if (!matchesInput && ApprovedPromptBundleCatalog.IsLegacyTemplateExtractionContentHash(existing.AiTaskProfile.PromptContentHash))
-                {
-                    existingInstruction = TemplateExtractionInstructionBuilder.Build(
-                        existing.RequestKey, claim.UnitId, claim.Profile, rotationsWereApplied, legacyOrientationContract: true);
-                    matchesInput = MatchesUnitInput(existing, claim, media, existingInstruction, existing.AiTaskProfile.PromptContentHash);
-                }
-                if (matchesInput)
+                var existingInstruction = MatchSavedInstruction(existing, claim, media, rotationsWereApplied, slotRepairInstruction);
+                if (existingInstruction is not null)
                 {
                     await transaction.CommitAsync(token).ConfigureAwait(false);
                     return new AttemptPreparation(existing.Id, existing.RequestKey, existingInstruction,
@@ -883,6 +923,9 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             }
             if (currentRun)
             {
+                if (isSlotRepair && existing!.State == "failed"
+                    && existing.ErrorCode is not "AI_STRUCTURED_OUTPUT_INVALID")
+                    throw new UnitJobException("SLOT_REPAIR_STOPPED");
                 throw new UnitJobException(existing!.State switch
                 {
                     "dispatching" => "AI_GENERATION_INTERRUPTED",
@@ -895,133 +938,40 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             var requestId = _ids.NewId();
             var requestKey =
                 $"{GetGenerationRunRequestKeyPrefix(claim.JobId)}{attemptNumber}_{requestId}";
-            var instruction = WithBookSpreadDetails(TemplateExtractionInstructionBuilder.Build(
+            var instruction = WithSlotRepairInstruction(WithBookSpreadDetails(TemplateExtractionInstructionBuilder.Build(
                 requestKey,
                 claim.UnitId,
                 claim.Profile,
-                rotationsWereApplied), media);
+                rotationsWereApplied,
+                modelId: claim.Connection.ModelId), media), slotRepairInstruction);
             var inputHash = ComputeUnitInputHash(
                 claim,
                 media,
                 instruction,
                 attemptNumber);
-            var pricing = await db.PricingSnapshots
-                .AsNoTracking()
-                .Where(item => item.Provider == claim.Connection.Provider
-                    && item.ModelId == claim.Connection.ModelId
-                    && item.EffectiveAt <= now)
-                .OrderByDescending(item => item.EffectiveAt)
-                .ThenByDescending(item => item.CapturedAt)
-                .ThenByDescending(item => item.Id)
-                .FirstOrDefaultAsync(token)
+            var dispatch = new UnitDispatch(requestId, requestKey, purpose,
+                attemptNumber, inputHash, retryOfRequestId, claim.MaxOutputTokens, instruction.UserInstruction,
+                ProviderMediaBytes(media));
+            var paid = await ReserveUnitDispatchAsync(db, job, unit, claim, dispatch, now, token)
                 .ConfigureAwait(false);
-            var budget = await db.AiBudgetPolicies
-                .AsNoTracking()
-                .SingleOrDefaultAsync(item => item.Id == "default", token)
-                .ConfigureAwait(false);
-            var reservedUsdMicros = pricing is null
-                ? 0
-                : EstimateMaximumCost(
-                    pricing,
-                    claim.MaxOutputTokens,
-                    instruction.UserInstruction,
-                    ProviderMediaBytes(media));
-            var usageWindow = await GetUsageWindowAsync(db, now, token)
-                .ConfigureAwait(false);
-            var provenanceParentRequestId = retryOfRequestId;
-            if (attemptNumber == 1 && provenanceParentRequestId is null)
-            {
-                provenanceParentRequestId = await db.AiRequests
-                    .AsNoTracking()
-                    .Where(item => item.EntityType == "template_generation_unit"
-                        && item.EntityId == claim.UnitId
-                        && item.Purpose == AiTaskTypes.TemplateExtraction
-                        && !item.RequestKey.StartsWith(
-                            GetGenerationRunRequestKeyPrefix(claim.JobId))
-                        && !db.AiRequests.Any(candidate =>
-                            candidate.RetryOfAiRequestId == item.Id))
-                    .OrderByDescending(item => item.CreatedAt)
-                    .ThenByDescending(item => item.Id)
-                    .Select(item => item.Id)
-                    .FirstOrDefaultAsync(token)
-                    .ConfigureAwait(false);
-            }
-
-            if (budget?.Active == true)
-            {
-                if (pricing is null)
-                {
-                    throw new UnitJobException("COST_RESERVATION_FAILED");
-                }
-
-                var spend = await GetCommittedSpendAsync(db, usageWindow, token)
-                    .ConfigureAwait(false);
-                if (WouldExceedHardLimit(
-                        spend.DailyUsdMicros,
-                        reservedUsdMicros,
-                        budget.DailyHardUsdMicros)
-                    || WouldExceedHardLimit(
-                        spend.MonthlyUsdMicros,
-                        reservedUsdMicros,
-                        budget.MonthlyHardUsdMicros))
-                {
-                    throw new UnitJobException("COST_RESERVATION_FAILED");
-                }
-            }
-
-            db.AiRequests.Add(new AiRequestEntity
-            {
-                Id = requestId,
-                RequestKey = requestKey,
-                AiTaskProfileId = claim.TaskProfileId,
-                TaskProfileRevision = claim.TaskProfileRevision,
-                Purpose = AiTaskTypes.TemplateExtraction,
-                EntityType = "template_generation_unit",
-                EntityId = claim.UnitId,
-                EntityRevision = unit.Revision,
-                InputManifestHash = inputHash,
-                AttemptNumber = attemptNumber,
-                RetryOfAiRequestId = provenanceParentRequestId,
-                State = "dispatching",
-                DispatchAttempt = 1,
-                PossibleDuplicate = false,
-                CreatedAt = now,
-                UpdatedAt = now,
-                DispatchedAt = now,
-            });
-            db.AiBudgetReservations.Add(new AiBudgetReservationEntity
-            {
-                Id = _ids.NewId(),
-                AiRequestId = requestId,
-                UsageDay = usageWindow.Day,
-                UsageMonth = usageWindow.Month,
-                ReservedUsdMicros = reservedUsdMicros,
-                ActualUsdMicros = 0,
-                State = "reserved",
-                CreatedAt = now,
-            });
-            job.ProgressBasisPoints = attemptNumber == 1 ? 4_000 : 7_000;
-            // Renew the lease for both the primary provider and its fallback timeout.
-            var dispatchLease = claim.Connection.Timeout + claim.Connection.Timeout
-                + TimeSpan.FromMinutes(1);
-            job.LeaseExpiresAt = now.Add(dispatchLease > _options.LeaseDuration
-                ? dispatchLease : _options.LeaseDuration);
-            await db.SaveChangesAsync(token).ConfigureAwait(false);
             await transaction.CommitAsync(token).ConfigureAwait(false);
-            return new AttemptPreparation(
-                requestId,
-                requestKey,
-                instruction,
-                pricing is null
-                    ? null
-                    : new PricingInfo(
-                        pricing.Id,
-                        pricing.InputUsdMicrosPerMillionTokens,
-                        pricing.OutputUsdMicrosPerMillionTokens,
-                        pricing.ThinkingUsdMicrosPerMillionTokens),
-                budget?.UsdToJpyMicros ?? 150_000_000,
-                ReusedValidatedResponseJson: null);
+            return new AttemptPreparation(requestId, requestKey, instruction, paid.Pricing, paid.UsdToJpyMicros, null);
         }, cancellationToken);
+
+    private OrientationGatedTemplateExtraction ValidateProviderResponse(
+        JsonElement root, AttemptPreparation preparation, TemplateGenerationProfile profile, DerivedPdfResult media)
+    {
+        if (preparation.Instruction.UsesSharedPassages)
+        {
+            root = HaikuFillBlankPassages.Expand(root, _options.MaximumStoredResponseCharacters);
+            if (media.SourcePageTexts is { Count: > 0 } sourcePages)
+            {
+                var unitPages = sourcePages.ToDictionary(page => page.Key - profile.FirstPage + 1, page => page.Value);
+                root = PrintedFillBlankPassages.Restore(root, unitPages, _options.MaximumStoredResponseCharacters);
+            }
+        }
+        return ValidateEnvelope(root, preparation.RequestKey, preparation.Instruction, profile);
+    }
 
     private static OrientationGatedTemplateExtraction ValidateEnvelope(
         JsonElement root,
@@ -1044,11 +994,12 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             instruction.Pages,
             evidence,
             defaultPointsMilli: 1_000,
-            targetTotalPointsMilli: null);
+            targetTotalPointsMilli: null,
+            correctnessOnly: profile.CorrectnessOnly);
     }
 
     private Task PersistAttemptSuccessAsync(
-        AttemptPreparation preparation,
+        PaidUnitAttempt preparation,
         AiProviderResponse response,
         string validatedResponseJson,
         CancellationToken cancellationToken) =>
@@ -1092,7 +1043,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         }, cancellationToken);
 
     private Task PersistInvalidAttemptAsync(
-        AttemptPreparation preparation,
+        PaidUnitAttempt preparation,
         AiProviderResponse response,
         string errorCode,
         CancellationToken cancellationToken) =>
@@ -1129,7 +1080,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         }, cancellationToken);
 
     private Task PersistProviderFailureAsync(
-        AttemptPreparation preparation,
+        PaidUnitAttempt preparation,
         AiProviderException exception,
         CancellationToken cancellationToken) =>
         _writeCoordinator.ExecuteAsync(async token =>
@@ -1182,6 +1133,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         DerivedPdfResult media,
         ValidatedTemplateExtraction extraction,
         AppliedPageRotation[] appliedRotations,
+        string extractionRequestId,
         int providerCallCount,
         CancellationToken cancellationToken)
     {
@@ -1225,7 +1177,8 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 .SingleOrDefaultAsync(item => item.Id == claim.UnitId, token)
                 .ConfigureAwait(false)
                 ?? throw new UnitJobException("SOURCE_CHANGED");
-            if (unit.Status is not (
+            if (job.LeaseOwner != _workerId || unit.ExtractionJobId != job.Id
+                || unit.Status is not (
                     TemplateGenerationUnitStatus.Generating
                     or TemplateGenerationUnitStatus.RetryingAfterRotation)
                 || unit.ExtractionDraftHash is not null)
@@ -1309,16 +1262,21 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             // Publish the extraction and its absolute orientation manifest atomically.
             unit.OrientationAttemptCount = appliedRotations.Length == 0 ? 0 : 1;
             unit.AppliedRotationsJson = JsonSerializer.Serialize(appliedRotations, JsonOptions);
-            var orientationWarnings = ReadWarnings(unit);
-            orientationWarnings.RemoveAll(warning => warning.Code == "ORIENTATION_CORRECTED");
+            var unitWarnings = ReadWarnings(unit);
+            unitWarnings.RemoveAll(warning => warning.Code is "ORIENTATION_CORRECTED" or HaikuTemplateAnswerReview.InputTooLargeIssueCode);
             if (appliedRotations.Length > 0)
             {
-                orientationWarnings.Add(new GenerationWarning("ORIENTATION_CORRECTED",
+                unitWarnings.Add(new GenerationWarning("ORIENTATION_CORRECTED",
                     GenerationWarningSeverity.Information, "ページの向きを自動で補正しました。"));
                 AddAudit(db, claim.CreatedByUserId, "TemplateUnitPagesRotated", "template_generation_unit",
                     unit.Id, claim.CorrelationId, new { rotations = appliedRotations, unitRowVersion = unit.Revision });
             }
-            WriteWarnings(unit, orientationWarnings);
+            var skippedReview = extraction.ReviewIssues.FirstOrDefault(issue => issue.Code == HaikuTemplateAnswerReview.InputTooLargeIssueCode);
+            if (skippedReview is not null)
+            {
+                unitWarnings.Add(new GenerationWarning(skippedReview.Code, GenerationWarningSeverity.Information, skippedReview.Message));
+            }
+            WriteWarnings(unit, unitWarnings);
             var derivationType = unit.OrientationAttemptCount == 0
                 ? "pageRange"
                 : "pageRangeAndRotation";
@@ -1349,7 +1307,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                 throw new UnitJobException("DERIVED_SOURCE_FAILED");
             }
 
-            var draft = TemplateGenerationDraftFactory.Create(extraction);
+            var draft = TemplateGenerationDraftFactory.Create(extraction) with { ExtractionRequestId = extractionRequestId };
             var draftJson = JsonSerializer.Serialize(draft, JsonOptions);
             var draftHash = Sha256(draftJson);
             unit.DerivedSourceObjectKey = stored.RelativePath;
@@ -1568,7 +1526,12 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
                     unitObservation?.Model);
             }
 
-            var unitBecameFailed = unit is not null
+            if (job.State != "leased" || job.LeaseOwner != _workerId)
+            {
+                await transaction.CommitAsync(token).ConfigureAwait(false);
+                return FailureCostSnapshot.Empty;
+            }
+            var unitBecameFailed = unit is not null && unit.ExtractionJobId == job.Id
                 && unit.Status is not (
                     TemplateGenerationUnitStatus.Extracted
                     or TemplateGenerationUnitStatus.Confirmed
@@ -2144,7 +2107,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
 
     private void AddUsageAndSettleReservation(
         OokiGraderDbContext db,
-        AttemptPreparation preparation,
+        PaidUnitAttempt preparation,
         AiProviderResponse response,
         DateTimeOffset now)
     {
@@ -2212,6 +2175,45 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
     private static string ComputeUnitInputHash(
         UnitClaim claim, DerivedPdfResult media, BuiltTemplateExtractionInstruction instruction, int attemptNumber) =>
         BindInputToConnection(ComputeUnitContentHash(claim, media, instruction, attemptNumber), claim);
+
+    private static BuiltTemplateExtractionInstruction? MatchSavedInstruction(
+        AiRequestEntity request, UnitClaim claim, DerivedPdfResult media, bool rotationsWereApplied, string? slotRepairInstruction)
+    {
+        var current = TemplateExtractionInstructionBuilder.Build(
+            request.RequestKey, claim.UnitId, claim.Profile, rotationsWereApplied, modelId: claim.Connection.ModelId);
+        var match = MatchMedia(current);
+        if (match is not null) return match;
+
+        var previous = TemplateExtractionInstructionBuilder.BuildBeforeBlankAnswerProposals(
+            request.RequestKey, claim.UnitId, claim.Profile, rotationsWereApplied, claim.Connection.ModelId);
+        match = MatchMedia(previous);
+        if (match is not null) return match;
+
+        // Older Haiku requests returned complete rows in the original schema.
+        if (current.UsesSharedPassages)
+        {
+            previous = TemplateExtractionInstructionBuilder.BuildBeforeBlankAnswerProposals(
+                request.RequestKey, claim.UnitId, claim.Profile, rotationsWereApplied, modelId: null);
+            match = MatchMedia(previous);
+            if (match is not null) return match;
+        }
+
+        var bundleHash = request.AiTaskProfile.PromptContentHash;
+        if (!ApprovedPromptBundleCatalog.IsLegacyTemplateExtractionContentHash(bundleHash)) return null;
+        var legacy = TemplateExtractionInstructionBuilder.Build(
+            request.RequestKey, claim.UnitId, claim.Profile, rotationsWereApplied, legacyOrientationContract: true);
+        return MatchesUnitInput(request, claim, media, legacy, bundleHash) ? legacy : null;
+
+        BuiltTemplateExtractionInstruction? MatchMedia(BuiltTemplateExtractionInstruction instruction)
+        {
+            var withDetails = WithSlotRepairInstruction(WithBookSpreadDetails(instruction, media), slotRepairInstruction);
+            if (MatchesUnitInput(request, claim, media, withDetails)) return withDetails;
+            if (slotRepairInstruction is not null) return null;
+            // Earlier jobs may have sent just the PDF before detail views were available.
+            return media.BookSpreadDetails.Count > 0 && MatchesUnitInput(request, claim, media, instruction)
+                ? instruction : null;
+        }
+    }
 
     private static bool MatchesUnitInput(AiRequestEntity request, UnitClaim claim, DerivedPdfResult media,
         BuiltTemplateExtractionInstruction instruction, string? previousBundleHash = null)
@@ -2493,7 +2495,8 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         string UnitId,
         string BatchId,
         string GenerationProfileHash,
-        string? PreviousFailedJobId = null);
+        string? PreviousFailedJobId = null,
+        int? HaikuTemplatePassCount = null);
 
     private sealed record SourceFileSnapshot(
         string Id,
@@ -2519,6 +2522,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         int MaxOutputTokens,
         string MediaResolution,
         string ThinkingLevel,
+        int HaikuTemplatePassCount,
         string SecretReference,
         int CredentialRevision,
         DateTimeOffset ConnectionUpdatedAt,
@@ -2537,7 +2541,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         BuiltTemplateExtractionInstruction Instruction,
         PricingInfo? Pricing,
         long UsdToJpyMicros,
-        string? ReusedValidatedResponseJson);
+        string? ReusedValidatedResponseJson) : PaidUnitAttempt(RequestId, Pricing, UsdToJpyMicros);
 
     private sealed record AttemptResult(
         string RequestId,
@@ -2553,12 +2557,14 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
 
     private sealed class UnitJobException : Exception
     {
-        public UnitJobException(string errorCode, Exception? inner = null)
+        public UnitJobException(string errorCode, Exception? inner = null, bool providerCallMade = false)
             : base(errorCode, inner)
         {
             ErrorCode = BoundedCode(errorCode);
+            ProviderCallMade = providerCallMade;
         }
 
         public string ErrorCode { get; }
+        public bool ProviderCallMade { get; }
     }
 }

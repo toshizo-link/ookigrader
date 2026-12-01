@@ -2390,6 +2390,46 @@ export type paths = {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/templates/{templateId}/versions/{versionId}:confirmExtractionFinding": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path: {
+                    readonly templateId: string;
+                    readonly versionId: string;
+                };
+                readonly cookie?: never;
+            };
+            readonly requestBody: {
+                readonly content: {
+                    readonly "application/json": components["schemas"]["ConfirmExtractionFindingRequest"];
+                };
+            };
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/templates/{templateId}/versions/{versionId}:publish": {
         readonly parameters: {
             readonly query?: never;
@@ -5752,6 +5792,12 @@ export type components = {
             readonly password: string;
             readonly schoolName: string;
         };
+        readonly ConfirmExtractionFindingRequest: {
+            /** Format: int64 */
+            readonly revision: number | string;
+            readonly code: string;
+            readonly message: string;
+        };
         readonly ConfirmUnresolvedResultItem: {
             readonly resultId: string;
             /** Format: int32 */
@@ -5824,6 +5870,8 @@ export type components = {
             readonly answerStyle: null | components["schemas"]["AnswerStyle"];
             /** Format: int64 */
             readonly expectedSourceRowVersion: number | string;
+            /** @default false */
+            readonly correctnessOnly: boolean;
         };
         readonly CreateTemplateVersionApiRequest: {
             readonly sourceVersionId?: null | string;
@@ -6129,6 +6177,8 @@ export type components = {
             readonly timeZone: null | string;
             /** Format: int64 */
             readonly revision: null | number | string;
+            /** Format: int32 */
+            readonly haikuTemplatePassCount?: null | number | string;
         };
         readonly StaffActionRequest: {
             /** Format: int64 */

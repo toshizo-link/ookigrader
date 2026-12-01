@@ -33,8 +33,10 @@ public sealed class TemplateGenerationBatchServiceTests
         [(1, 2), (3, 4), (5, 6)];
     private static readonly string[] ExpectedStepSuffixes = ["-1", "-2", "-3"];
 
-    [Fact]
-    public async Task StepCreateAndGeneratePersistDeterministicUnitsAndOneJobPerUnit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StepCreateAndGeneratePersistDeterministicUnitsAndOneJobPerUnit(bool correctnessOnly)
     {
         await using var fixture = await ServiceFixture.CreateAsync(pageCount: 6);
         var create = await fixture.Service.CreateAsync(
@@ -47,7 +49,8 @@ public sealed class TemplateGenerationBatchServiceTests
                 fixture.StaffId,
                 IsAdministrator: false,
                 OperationId: Guid.NewGuid().ToString(),
-                CorrelationId: "test-create"),
+                CorrelationId: "test-create",
+                CorrectnessOnly: correctnessOnly),
             CancellationToken.None);
 
         Assert.Equal(TemplateGenerationBatchStatus.Draft, create.Status);
@@ -65,6 +68,11 @@ public sealed class TemplateGenerationBatchServiceTests
             Assert.Null(unit.ExtractionJobId);
         });
         Assert.Empty(await fixture.Db.BackgroundJobs.AsNoTracking().ToArrayAsync());
+        var profiles = await fixture.Db.TemplateGenerationUnits.AsNoTracking()
+            .Select(unit => unit.GenerationProfileJson)
+            .ToListAsync();
+        Assert.All(profiles, profile => Assert.Equal(
+            correctnessOnly, TemplateGenerationProfile.UsesCorrectnessOnly(profile)));
 
         fixture.Db.ChangeTracker.Clear();
         var generating = await fixture.Service.GenerateAsync(

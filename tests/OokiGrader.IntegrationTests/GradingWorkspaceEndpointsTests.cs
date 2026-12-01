@@ -222,6 +222,18 @@ public sealed class GradingWorkspaceEndpointsTests
             (await wrongPoints.Content.ReadFromJsonAsync<JsonElement>())
             .GetProperty("code").GetString());
 
+        var fractionalCredit = await application.PostAsync(path,
+            new
+            {
+                sourceResultRevision = 2,
+                awardedPointsMilli = 500,
+                outcome = "partial",
+                transcriptionCorrection = "東京",
+                reasonCode = "teacher_judgment",
+            },
+            workspace.ETag, Guid.NewGuid().ToString());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, fractionalCredit.StatusCode);
+
         var blankWithText = await application.PostAsync(
             path,
             new

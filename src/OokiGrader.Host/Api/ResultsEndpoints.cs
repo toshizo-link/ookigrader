@@ -673,6 +673,7 @@ public static partial class ResultsEndpoints
                     ?? submission.TestSession.TemplateVersion.TestTemplate.Category,
                 run.EarnedPointsMilli,
                 run.PossiblePointsMilli,
+                submission.TestSession.TemplateVersion.CorrectnessOnly,
                 percentageBasisPoints = PercentageBasisPoints(
                     run.EarnedPointsMilli,
                     run.PossiblePointsMilli),
@@ -769,6 +770,7 @@ public static partial class ResultsEndpoints
             gradingRunId = run.Id,
             run.EarnedPointsMilli,
             run.PossiblePointsMilli,
+            submission.TestSession.TemplateVersion.CorrectnessOnly,
             percentageBasisPoints = PercentageBasisPoints(
                 run.EarnedPointsMilli,
                 run.PossiblePointsMilli),

@@ -87,6 +87,8 @@ public sealed class TemplateVersionEntity : IRevisionedEntity, IUpdatedEntity
     public string? OriginatingUnitId { get; set; }
     public int? GenerationProfileVersion { get; set; }
     public string? GenerationProfileJson { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool CorrectnessOnly => TemplateGenerationProfile.UsesCorrectnessOnly(GenerationProfileJson);
     public string? GenerationProfileHash { get; set; }
     public int? StepSetIndex { get; set; }
     public int? StepVariationIndex { get; set; }

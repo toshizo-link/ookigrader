@@ -207,6 +207,7 @@ public static class ReportsEndpoints
                     submissionId = item.Id,
                     studentId = item.AssignedStudentId!,
                     testSessionId = item.TestSessionId,
+                    item.TestSession.TemplateVersion.CorrectnessOnly,
                     run.EarnedPointsMilli,
                     run.PossiblePointsMilli,
                     percentageBasisPoints = percentage,

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace OokiGrader.Domain.Templates;
@@ -178,8 +179,27 @@ public sealed record TemplateGenerationProfile(
     string SplitPolicyVersion,
     string NamingPolicyVersion,
     string ExtractionPromptVersion,
-    string ExtractionSchemaVersion)
+    string ExtractionSchemaVersion,
+    [property: JsonPropertyName("correctnessOnly"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool CorrectnessOnly = false)
 {
+    public static bool UsesCorrectnessOnly(string? profileJson)
+    {
+        if (string.IsNullOrWhiteSpace(profileJson)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(profileJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("correctnessOnly", out var flag)
+                && flag.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            // Keep damaged drafts readable so the existing profile checks can report the error.
+            return false;
+        }
+    }
+
     public const int CurrentProfileVersion = 1;
     public const string CurrentSplitPolicyVersion = "deterministic-split-v1";
     public const string LegacyNamingPolicyVersion =
@@ -225,6 +245,8 @@ public sealed record TemplateGenerationProfile(
         Append(canonical, NamingPolicyVersion);
         Append(canonical, ExtractionPromptVersion);
         Append(canonical, ExtractionSchemaVersion);
+        // Existing generation profiles retain their original fingerprint.
+        if (CorrectnessOnly) Append(canonical, "correctness-only");
 
         return Convert.ToHexString(
                 SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())))

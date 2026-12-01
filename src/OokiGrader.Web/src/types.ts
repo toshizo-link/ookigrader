@@ -123,6 +123,7 @@ export interface StudentDetail extends StudentSummary {
 }
 
 export interface ProgressPoint {
+  correctnessOnly?: boolean;
   submissionId: string;
   testDate?: string | null;
   progressDate?: string;
@@ -150,6 +151,7 @@ export interface StudentProgress {
 export type TemplateLifecycle = "draft" | "active" | "retired" | "archived" | string;
 
 export interface TemplateSummary {
+  correctnessOnly?: boolean;
   id: string;
   title: string;
   subject?: string;
@@ -246,6 +248,7 @@ export interface TemplateSource {
 }
 
 export interface TemplateVersionDetail {
+  correctnessOnly?: boolean;
   id: string;
   templateId: string;
   versionNumber: number;
@@ -258,6 +261,7 @@ export interface TemplateVersionDetail {
   sources?: TemplateSource[];
   blockingWarnings?: string[];
   nonBlockingWarnings?: string[];
+  reviewIssues?: ValidationIssue[];
   updatedAt?: string;
   revision?: number;
 }
@@ -270,6 +274,7 @@ export interface ValidationIssue {
 }
 
 export interface TemplateValidation {
+  revision?: number;
   valid: boolean;
   pageCount: number;
   questionCount: number;
@@ -328,6 +333,7 @@ export interface SubmissionSummary {
   qualityWarnings?: string[];
   attemptNumber?: number;
   canonicalForSession?: boolean;
+  correctnessOnly?: boolean;
   totalEarnedPointsMilli?: number;
   totalPossiblePointsMilli?: number;
   exportState?: string;
@@ -572,6 +578,7 @@ export interface ResumableTemplateGenerationBatchList {
 }
 
 export interface CreateTemplateGenerationBatchRequest {
+  correctnessOnly?: boolean;
   sourceId: string;
   testType: TemplateGenerationTestType;
   subject: TemplateGenerationSubject;
@@ -602,6 +609,7 @@ export interface NameReviewItem {
 }
 
 export interface GradeReviewItem {
+  correctnessOnly?: boolean;
   id: string;
   submissionId: string;
   resultId: string;
@@ -646,6 +654,7 @@ export interface SubmissionGradingWorkspace {
   };
   test: {
     templateVersionId: string;
+    correctnessOnly?: boolean;
     templateVersionNumber?: number | null;
     title: string;
     subject?: string | null;
@@ -768,6 +777,7 @@ export interface ResultQuestion {
 }
 
 export interface ResultDetail {
+  correctnessOnly?: boolean;
   maximumMistakesToPass?: number | null;
   mistakeCount?: number;
   passFailStatus?: "pass" | "fail" | "unconfigured";

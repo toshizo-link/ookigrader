@@ -24,7 +24,7 @@ using DomainTemplateVersion = OokiGrader.Domain.Templates.TemplateVersion;
 
 namespace OokiGrader.Host.Api;
 
-public static class TemplatesEndpoints
+public static partial class TemplatesEndpoints
 {
     private const string ManualPipelineVersion = "manual-v1";
     private const int MaximumTemplatePageSize = 200;
@@ -152,6 +152,11 @@ public static class TemplatesEndpoints
                 "/{templateId}/versions/{versionId}:validate",
                 ValidateTemplateVersion)
             .RequireAuthorization("teacher");
+        group.MapPost(
+                "/{templateId}/versions/{versionId}:confirmExtractionFinding",
+                ConfirmExtractionFinding)
+            .RequireAuthorization("teacher")
+            .RequireIdempotency();
         group.MapPost(
                 "/{templateId}/versions/{versionId}:publish",
                 PublishTemplateVersion)
@@ -904,9 +909,9 @@ public static class TemplatesEndpoints
             VersionNumber = nextVersionNumber,
             State = "draft",
             BasedOnVersionId = source?.Id,
-            TargetTotalPointsMilli = request.TargetTotalPointsMilli
+            TargetTotalPointsMilli = source?.CorrectnessOnly == true ? null : request.TargetTotalPointsMilli
                 ?? source?.TargetTotalPointsMilli,
-            DefaultPointsMilli = request.DefaultPointsMilli
+            DefaultPointsMilli = source?.CorrectnessOnly == true ? 1_000 : request.DefaultPointsMilli
                 ?? source?.DefaultPointsMilli
                 ?? template.DefaultPointsMilli,
             DefaultAllowNonKanji = request.DefaultAllowNonKanji
@@ -2034,6 +2039,7 @@ public static class TemplatesEndpoints
             ?? (version.Questions.Count == 0
                 ? 1
                 : checked(version.Questions.Max(question => question.OrderIndex) + 1));
+        if (version.CorrectnessOnly) request = AsBinaryQuestion(request);
         var writeErrors = ValidateQuestionWrite(request, order, creating: true);
         if (writeErrors.Count > 0)
         {
@@ -2320,6 +2326,7 @@ public static class TemplatesEndpoints
         }
 
         var order = request.Order ?? request.SortOrder ?? question.OrderIndex;
+        if (version.CorrectnessOnly) request = AsBinaryQuestion(request);
         var writeErrors = ValidateQuestionWrite(request, order, creating: false);
         if (writeErrors.Count > 0)
         {
@@ -3195,7 +3202,8 @@ public static class TemplatesEndpoints
             template.Versions.Count,
             template.UpdatedAt,
             template.Revision,
-            template.MaximumMistakesToPass);
+            template.MaximumMistakesToPass,
+            preferredVersion?.CorrectnessOnly == true);
     }
 
     private static TemplateVersionResponse ToVersionDetail(
@@ -3241,7 +3249,8 @@ public static class TemplatesEndpoints
             version.ContentHash,
             version.UpdatedAt,
             version.PublishedAt,
-            version.Revision);
+            version.Revision,
+            CorrectnessOnly: version.CorrectnessOnly);
     }
 
     private static PublishTestSessionResponse ToPublishTestSessionResponse(
@@ -3361,6 +3370,7 @@ public static class TemplatesEndpoints
 
         warnings.AddRange(
             ExtractionReviewLines(question)
+                .Where(line => ExtractionReviewCode(line) != "template.target_total_mismatch")
                 .Select(line => line.StartsWith("[AI確認] ", StringComparison.Ordinal)
                     ? line["[AI確認] ".Length..]
                     : line)
@@ -3696,7 +3706,8 @@ public static class TemplatesEndpoints
             return false;
         }
 
-        return notices.Any(IsBlockingAiNotice);
+        return notices.Any(line => ExtractionReviewCode(line) != "template.target_total_mismatch"
+            && IsBlockingAiNotice(line));
     }
 
     private static bool IsBlockingAiNotice(string line)
@@ -3765,10 +3776,10 @@ public static class TemplatesEndpoints
             // proposal verification; blocking findings remain until the explicit
             // `all` resolution path removes them. Template-scoped findings are
             // always retained and graph-derived checks are recomputed below.
-            issues.AddRange(question.TeacherVerified
-                ? extractionNotes.Where(issue =>
-                    issue.QuestionId is null || issue.Blocking)
-                : extractionNotes);
+            // The current points sum is checked below; old model estimates go stale after edits.
+            issues.AddRange(extractionNotes.Where(issue =>
+                issue.Code != "template.target_total_mismatch"
+                && (!question.TeacherVerified || issue.QuestionId is null || issue.Blocking)));
             if (question.TeacherVerified)
             {
                 continue;
@@ -3813,7 +3824,8 @@ public static class TemplatesEndpoints
         }
 
         return issues
-            .DistinctBy(issue => (issue.Code, issue.QuestionId))
+            .DistinctBy(issue => (issue.Code, issue.QuestionId,
+                PageFinding: issue.Code == "template.answer_slot_inventory_mismatch" ? issue.Message : null))
             .ToArray();
     }
 
@@ -4159,7 +4171,8 @@ public static class TemplatesEndpoints
         }
 
         issues = issues
-            .DistinctBy(issue => (issue.Code, issue.QuestionId))
+            .DistinctBy(issue => (issue.Code, issue.QuestionId,
+                PageFinding: issue.Code == "template.answer_slot_inventory_mismatch" ? issue.Message : null))
             .ToList();
         var total = TrySumPoints(version.Questions, out var sum) ? sum : 0;
         var kanjiRequired = version.Questions.Count(question =>
@@ -4175,7 +4188,8 @@ public static class TemplatesEndpoints
             total,
             kanjiRequired,
             version.Questions.Count(question => question.RequiresReviewAlways),
-            issues);
+            issues,
+            version.Revision);
     }
 
     private static async Task<IReadOnlyList<TemplateValidationIssue>>
@@ -6019,6 +6033,9 @@ public static class TemplatesEndpoints
         public string? ClassLabel { get; init; }
     }
 
+    private static QuestionWriteRequest AsBinaryQuestion(QuestionWriteRequest request) =>
+        request with { MaxPointsMilli = 1_000, PointIncrementMilli = 1_000, RequiresCompleteAnswer = true };
+
     private sealed record QuestionWriteRequest
     {
         public string? DisplayLabel { get; init; }
@@ -6138,7 +6155,8 @@ public static class TemplatesEndpoints
         int VersionCount,
         DateTimeOffset UpdatedAt,
         long Revision,
-        int? MaximumMistakesToPass);
+        int? MaximumMistakesToPass,
+        bool CorrectnessOnly);
 
     private sealed record TemplateVersionResponse(
         string Id,
@@ -6158,7 +6176,8 @@ public static class TemplatesEndpoints
         DateTimeOffset UpdatedAt,
         DateTimeOffset? PublishedAt,
         long Revision,
-        PublishTestSessionResponse? TestSession = null);
+        PublishTestSessionResponse? TestSession = null,
+        bool CorrectnessOnly = false);
 
     private sealed record PublishTestSessionResponse(
         string Id,
@@ -6260,7 +6279,8 @@ public static class TemplatesEndpoints
         long TotalPointsMilli,
         int KanjiRequiredCount,
         int AlwaysReviewCount,
-        IReadOnlyList<TemplateValidationIssue> Issues);
+        IReadOnlyList<TemplateValidationIssue> Issues,
+        long Revision);
 
     private sealed record TemplateValidationIssue(
         string Code,

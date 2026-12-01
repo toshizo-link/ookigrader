@@ -663,8 +663,7 @@ function TemplateCard({
             問
           </span>
           <span>
-            <strong>{formatPoints(template.totalPointsMilli)}</strong>
-            点
+            {template.correctnessOnly ? "正誤のみ" : <><strong>{formatPoints(template.totalPointsMilli)}</strong>点</>}
           </span>
           <span className="template-card__updated">
             {formatDateTime(template.updatedAt)} 更新

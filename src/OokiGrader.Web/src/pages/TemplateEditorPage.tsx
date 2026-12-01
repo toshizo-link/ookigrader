@@ -9,6 +9,7 @@ import { Link, useNavigate, useParams } from "../router";
 import { Icon } from "../components/Icon";
 import { GradingModeField, useNewSessionGradingMode } from "../components/GradingModeField";
 import { TemplateSessionMetadata } from "../components/TemplateSessionMetadata";
+import { readableReviewMessage, TemplateValidationIssues } from "../components/TemplateValidationIssues";
 import { PassCriteriaEditor, type PassCriteria } from "../components/PassCriteriaEditor";
 import {
   Badge,
@@ -38,6 +39,7 @@ import type {
   TemplateSummary,
   TestSessionSummary,
   TemplateValidation,
+  ValidationIssue,
   TemplateVersionDetail,
 } from "../types";
 
@@ -478,16 +480,37 @@ export function needsProposalVerification(question: TemplateQuestion) {
 }
 
 function substantiveWarnings(question: TemplateQuestion) {
-  return (question.warnings || []).filter(
-    (warning) => !ROUTINE_VERIFICATION_WARNINGS.has(warning),
-  );
+  return [...new Set((question.warnings || [])
+    .filter(warning => !ROUTINE_VERIFICATION_WARNINGS.has(warning))
+    .map(readableReviewMessage))];
 }
 
-export function needsIndividualReview(question: TemplateQuestion) {
+async function loadEditorQuestions(templateId: string, versionId: string, signal: AbortSignal) {
+  const path = `/templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(versionId)}/questions`;
+  const questions = new Map<string, TemplateQuestion>();
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = asPaged(await api.get<PagedResponse<TemplateQuestion> | TemplateQuestion[]>(
+      path, { pageSize: 200, cursor }, signal,
+    ));
+    for (const question of page.items) questions.set(question.id, question);
+    cursor = page.nextCursor || undefined;
+    if (cursor && cursors.has(cursor)) throw new Error("問題一覧を最後まで読み込めませんでした。再読み込みしてください。");
+    if (cursor) cursors.add(cursor);
+  } while (cursor);
+  return [...questions.values()].sort((a, b) => a.order - b.order);
+}
+
+function pageReviewIssues(version: TemplateVersionDetail) {
+  return (version.reviewIssues ?? []).filter(issue =>
+    !issue.questionId && (issue.code === "template.answer_slot_inventory_mismatch" ||
+      issue.code === "template.target_total_mismatch"));
+}
+
+export function needsIndividualReview(question: TemplateQuestion, sharedMessages?: ReadonlySet<string>) {
   if (!needsProposalVerification(question)) return false;
-  if (
-    substantiveWarnings(question).length > 0
-  ) {
+  if (substantiveWarnings(question).some(warning => !sharedMessages?.has(warning))) {
     return true;
   }
   if (question.requiresReviewAlways) return true;
@@ -506,37 +529,22 @@ export function isTemplateEditorReadOnly(
   return version.state !== "draft" || template.lifecycleState === "archived";
 }
 
+export async function loadTemplateEditor(templateId: string, versionId: string, signal: AbortSignal): Promise<EditorData> {
+  const path = `/templates/${encodeURIComponent(templateId)}`;
+  const [template, version] = await Promise.all([
+    api.get<TemplateSummary>(path, undefined, signal),
+    api.get<TemplateVersionDetail>(`${path}/versions/${encodeURIComponent(versionId)}`, undefined, signal),
+  ]);
+  const questions = version.questions ?? await loadEditorQuestions(templateId, versionId, signal);
+  return { template, version, questions };
+}
+
 export function TemplateEditorPage() {
   const { templateId = "", versionId = "" } = useParams();
   const navigate = useNavigate();
   const editor = useApiQuery<EditorData>(
     `template-editor:${templateId}:${versionId}`,
-    async (signal) => {
-      const [template, version, questionValue] = await Promise.all([
-        api.get<TemplateSummary>(
-          `/templates/${encodeURIComponent(templateId)}`,
-          undefined,
-          signal,
-        ),
-        api.get<TemplateVersionDetail>(
-          `/templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(versionId)}`,
-          undefined,
-          signal,
-        ),
-        api.get<PagedResponse<TemplateQuestion> | TemplateQuestion[]>(
-          `/templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(versionId)}/questions`,
-          undefined,
-          signal,
-        ),
-      ]);
-      return {
-        template,
-        version,
-        questions: asPaged(questionValue).items.sort(
-          (a, b) => a.order - b.order,
-        ),
-      };
-    },
+    (signal) => loadTemplateEditor(templateId, versionId, signal),
     Boolean(templateId && versionId),
   );
   const generation = useApiQuery<GenerationStatus>(
@@ -571,6 +579,7 @@ export function TemplateEditorPage() {
   });
   const [retryingGeneration, setRetryingGeneration] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [dismissedReviewRevision, setDismissedReviewRevision] = useState<number>();
   const [recoveryDraft, setRecoveryDraft] = useState<LocalQuestionDraft>();
   const draftRef = useRef<TemplateQuestion | undefined>(undefined);
   const saveInFlightRef = useRef(false);
@@ -592,7 +601,8 @@ export function TemplateEditorPage() {
         return current;
       }
       if (!data.questions[0]) return "";
-      const firstException = data.questions.find(needsIndividualReview);
+      const pageWarnings = new Set(pageReviewIssues(data.version).map(issue => readableReviewMessage(issue.message)));
+      const firstException = data.questions.find(question => needsIndividualReview(question, pageWarnings));
       return firstException?.id || data.questions[0].id;
     });
     const sources = data.version.sources || [];
@@ -956,6 +966,33 @@ export function TemplateEditorPage() {
     }
   }
 
+  async function confirmExtractionFinding(finding: ValidationIssue) {
+    const revision = validation?.revision ?? editor.data?.version.revision;
+    const reviewedVersionId = editor.data?.version.id;
+    if (validating || saveState !== "saved" || revision === undefined || !reviewedVersionId) return;
+    const confirmation = finding.code === "template.target_total_mismatch"
+      ? `原本の満点は${formatPoints(validation?.totalPointsMilli ?? editor.data?.version.totalPointsMilli)}点ですか？ 現在の配点を維持し、この合計をひな形の満点に設定します。`
+      : `${finding.message}\n\n原本と照合し、該当ページの解答欄の数と順序は正しいことを確認しましたか？`;
+    if (!window.confirm(confirmation)) return;
+    setActionError(undefined);
+    setValidating(true);
+    try {
+      const report = await api.post<TemplateValidation>(
+        `/templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(reviewedVersionId)}:confirmExtractionFinding`,
+        { code: finding.code, message: finding.message, revision },
+        { etag: `"rev-${revision}"`, idempotencyKey: newIdempotencyKey() },
+      );
+      setValidation(report);
+      editor.reload();
+    } catch (reason) {
+      setActionError(errorMessage(reason, "確認を保存できませんでした。最新版を読み込んでください。"));
+      editor.reload();
+      setValidation(undefined);
+    } finally {
+      setValidating(false);
+    }
+  }
+
   async function retryGeneration() {
     setRetryingGeneration(true);
     setActionError(undefined);
@@ -1104,9 +1141,16 @@ export function TemplateEditorPage() {
     (sum, question) => sum + question.maxPointsMilli,
     0,
   );
-  const individualReviewQuestions = questions.filter(needsIndividualReview);
+  const version = editor.data.version;
+  const pageIssues = pageReviewIssues(version);
+  const pageWarnings = new Set(pageIssues.map(issue => readableReviewMessage(issue.message)));
+  const individualReviewQuestions = questions.filter(question => needsIndividualReview(question, pageWarnings));
+  const individualReviewIds = new Set(individualReviewQuestions.map(question => question.id));
+  const displayedIssues = validation
+    ? validation.valid ? [] : validation.issues
+    : isDraftVersion && dismissedReviewRevision !== version.revision ? pageIssues : [];
   const visibleQuestions =
-    showAllQuestions || isReadOnly
+    showAllQuestions || isReadOnly || individualReviewQuestions.length === 0
       ? questions
       : individualReviewQuestions;
 
@@ -1155,7 +1199,7 @@ export function TemplateEditorPage() {
         </div>
         <div className="editor-toolbar__actions">
           <span className="editor-total">
-            合計 <strong>{formatPoints(totalPoints)}</strong>点
+            {editor.data.version.correctnessOnly ? "配点なし（正誤のみ）" : <>合計 <strong>{formatPoints(totalPoints)}</strong>点</>}
           </span>
           <Button variant="secondary" onClick={() => setCriteriaOpen(true)}>合格基準</Button>
           {canStartReception ? (
@@ -1282,47 +1326,17 @@ export function TemplateEditorPage() {
           </p>
         </InlineAlert>
       ) : null}
-      {validation && !validation.valid ? (
-        <div className="editor-validation" role="alert">
-          <div>
-            <Icon name="alert" />
-            <div>
-              <strong>受付開始前に{validation.issues.length}件を確認してください</strong>
-              <ul>
-                {validation.issues.map((issue) => (
-                  <li key={`${issue.code}-${issue.questionId || ""}`}>
-                    {issue.questionId ? (
-                      <button
-                        type="button"
-                        disabled={
-                          saveState !== "saved" &&
-                          selectedId !== issue.questionId
-                        }
-                        onClick={() => {
-                          if (saveState === "saved") {
-                            setSelectedId(issue.questionId!);
-                          }
-                        }}
-                      >
-                        {issue.message}
-                      </button>
-                    ) : (
-                      <span>{issue.message}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-          <IconButton
-            label="検証結果を閉じる"
-            icon="close"
-            onClick={() => setValidation(undefined)}
-          />
-        </div>
+      {displayedIssues.length > 0 ? (
+        <TemplateValidationIssues issues={displayedIssues} questions={questions}
+          busy={validating || saveState !== "saved"} onClose={() => {
+            setValidation(undefined);
+            setDismissedReviewRevision(version.revision);
+          }}
+          onSelect={id => { setShowAllQuestions(true); setSelectedId(id); }}
+          onConfirm={isReadOnly ? undefined : finding => void confirmExtractionFinding(finding)} />
       ) : null}
 
-      <div className="editor-workspace">
+      <div className="editor-workspace" inert={validating}>
         <aside className="question-sidebar" aria-label="問題一覧">
           <div className="question-sidebar__header">
             <div>
@@ -1380,7 +1394,7 @@ export function TemplateEditorPage() {
                   <li
                     className={classNames(
                       selectedId === question.id && "is-selected",
-                      needsIndividualReview(question) && "has-warning",
+                      individualReviewIds.has(question.id) && "has-warning",
                     )}
                     key={question.id}
                   >
@@ -1418,7 +1432,7 @@ export function TemplateEditorPage() {
                         案
                       </span>
                     ) : null}
-                    {needsIndividualReview(question) ? (
+                    {individualReviewIds.has(question.id) ? (
                       <Icon name="alert" size={16} />
                     ) : null}
                   </button>
@@ -1572,6 +1586,9 @@ export function TemplateEditorPage() {
           {draft ? (
             <QuestionProperties
               question={draft}
+              summarizedWarnings={new Set(displayedIssues.filter(issue => !issue.questionId)
+                .map(issue => readableReviewMessage(issue.message)))}
+              correctnessOnly={editor.data.version.correctnessOnly}
               readOnly={isReadOnly}
               onChange={changeDraft}
               onApplyKanjiRequirementToAll={(required) =>
@@ -1691,6 +1708,8 @@ export function TemplateEditorPage() {
 
 export function QuestionProperties({
   question,
+  summarizedWarnings,
+  correctnessOnly = false,
   readOnly,
   onChange,
   onApplyKanjiRequirementToAll,
@@ -1699,6 +1718,8 @@ export function QuestionProperties({
   onResolveExtractionReviewIssues,
 }: {
   question: TemplateQuestion;
+  summarizedWarnings?: Set<string>;
+  correctnessOnly?: boolean;
   readOnly: boolean;
   onChange: (changes: Partial<TemplateQuestion>) => void;
   onAccept?: () => void;
@@ -1740,6 +1761,7 @@ export function QuestionProperties({
   const canonical = questionCanonical(question);
   const hasKanji = /[\u3400-\u9fff\uf900-\ufaff]/u.test(canonical);
   const hierarchy = normalizedQuestionHierarchy(question);
+  const warnings = substantiveWarnings(question).filter(warning => !summarizedWarnings?.has(warning));
 
   function updateHierarchy(
     changes: Partial<ReturnType<typeof normalizedQuestionHierarchy>>,
@@ -1767,12 +1789,12 @@ export function QuestionProperties({
           ) : null}
         </div>
       </div>
-      {substantiveWarnings(question).map((warning) => (
-        <InlineAlert tone="warning" key={warning}>
-          <p>{warning}</p>
-        </InlineAlert>
-      ))}
-      {!readOnly && substantiveWarnings(question).length > 0 ? (
+      {warnings.length > 0 && <InlineAlert tone="info">
+        {warnings.map(warning => <p key={warning}>{warning}</p>)}
+      </InlineAlert>}
+      {!readOnly && (question.warnings ?? []).some(warning =>
+        !ROUTINE_VERIFICATION_WARNINGS.has(warning) && !warning.startsWith("[template.")
+        && !summarizedWarnings?.has(readableReviewMessage(warning))) ? (
         <div className="button-row">
           <Button
             size="small"
@@ -1780,7 +1802,7 @@ export function QuestionProperties({
             disabled={disableContextChanges}
             onClick={onResolveExtractionReviewIssues}
           >
-            AI警告を解決済みにする
+            この問題を確認済みにする
           </Button>
           <small>原本と修正内容を照合した後に使用します。</small>
         </div>
@@ -1821,7 +1843,7 @@ export function QuestionProperties({
           label="小問"
           htmlFor="minor-question-label"
           required
-          hint="配点が付く採点単位です。"
+          hint={correctnessOnly ? "正誤を判定する単位です。" : "配点が付く採点単位です。"}
         >
           <input
             id="minor-question-label"
@@ -1834,7 +1856,7 @@ export function QuestionProperties({
             }
           />
         </Field>
-        <Field label="配点" htmlFor="question-points">
+        {!correctnessOnly && <Field label="配点" htmlFor="question-points">
           <div className="input-suffix">
             <input
               id="question-points"
@@ -1853,7 +1875,7 @@ export function QuestionProperties({
             />
             <span>点</span>
           </div>
-        </Field>
+        </Field>}
       </div>
       <Field label="問題文" htmlFor="question-text" required>
         <textarea
@@ -1912,7 +1934,7 @@ export function QuestionProperties({
         <Field
           label="採点基準"
           htmlFor="question-rubric"
-          hint="先生が追加条件や部分点を設定するときだけ入力します。AIは自動入力しません。"
+          hint={correctnessOnly ? "正解とする条件を必要に応じて入力します。" : "先生が追加条件や部分点を設定するときだけ入力します。AIは自動入力しません。"}
         >
           <textarea
             id="question-rubric"
@@ -1979,7 +2001,7 @@ export function QuestionProperties({
               </select>
             </Field>
           </div>
-          <Field label="部分点の単位" htmlFor="question-point-increment">
+          {!correctnessOnly && <Field label="部分点の単位" htmlFor="question-point-increment">
             <div className="input-suffix">
               <input
                 id="question-point-increment"
@@ -1999,7 +2021,7 @@ export function QuestionProperties({
               <span>点</span>
             </div>
             <small>通常は1点です。配点を割り切れる値にします。</small>
-          </Field>
+          </Field>}
           <Field
             label="別の模範解答・正解（複数可）"
             htmlFor="answer-variants"
@@ -2016,7 +2038,7 @@ export function QuestionProperties({
               }}
             />
           </Field>
-          <label className="setting-check">
+          {!correctnessOnly && <label className="setting-check">
             <input
               type="checkbox"
               checked={question.requiresCompleteAnswer}
@@ -2031,7 +2053,7 @@ export function QuestionProperties({
                 すべての正解要素がそろった場合だけ満点にし、不足時は部分点を付けません。
               </small>
             </span>
-          </label>
+          </label>}
           <label className="setting-check">
             <input
               type="checkbox"
@@ -2129,7 +2151,7 @@ export function QuestionProperties({
           {question.questionType !== "subjective" &&
           question.gradingMode !== "ai_rubric" ? (
             <Field
-              label="部分点・採点基準"
+              label={correctnessOnly ? "採点基準" : "部分点・採点基準"}
               htmlFor="question-rubric"
               hint="必要な場合だけ入力します。"
             >

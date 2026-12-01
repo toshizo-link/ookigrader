@@ -113,7 +113,7 @@ public sealed class CapabilitiesEndpointsTests
             CancellationToken.None);
         Assert.Equal(AiProviders.GeminiDirect, ready.Ai.Provider);
         Assert.Equal(
-            AiProviderCatalog.GeminiDefaultModelId,
+            aiConnection.ModelId,
             ready.Ai.ModelId);
         Assert.True(ready.Ai.TemplateGeneration.Ready);
         Assert.True(ready.Ai.SemanticGrading.Ready);
@@ -226,6 +226,8 @@ public sealed class CapabilitiesEndpointsTests
             CancellationToken.None);
 
         Assert.True(imageCapable.Ai.OpenRouterEnabled);
+        Assert.Equal(AiProviders.OpenRouter, imageCapable.Ai.Provider);
+        Assert.Equal(aiConnection.ModelId, imageCapable.Ai.ModelId);
         Assert.True(imageCapable.Ai.TemplateGeneration.Enabled);
         Assert.True(imageCapable.Ai.TemplateGeneration.Ready);
         Assert.True(imageCapable.Ai.SemanticGrading.Ready);

@@ -569,8 +569,9 @@ function SubmissionGradingWorkspaceView({
           </small>
         </Card>
         <Card>
-          <span>得点</span>
+          <span>{workspace.test.correctnessOnly ? "正解数" : "得点"}</span>
           <Score
+            unit={workspace.test.correctnessOnly ? "問" : "点"}
             earned={formatPoints(earnedPoints)}
             possible={formatPoints(possiblePoints)}
           />
@@ -707,11 +708,11 @@ function SubmissionGradingWorkspaceView({
                       <strong>{result.transcription || "（無解答）"}</strong>
                       <small>{reviewLabel(result)}</small>
                     </span>
-                    <Score
+                    {workspace.test.correctnessOnly ? <StatusBadge status={result.outcome} /> : <Score
                       compact
                       earned={formatPoints(result.awardedPointsMilli)}
                       possible={formatPoints(result.maxPointsMilli)}
-                    />
+                    />}
                     <Icon name="chevronRight" size={16} />
                   </button>
                 ))}
@@ -815,7 +816,7 @@ function SubmissionGradingWorkspaceView({
                     }
                   />
                 </Field>
-                <Field
+                {!workspace.test.correctnessOnly && <Field
                   label="点数"
                   htmlFor={`grading-points-${selectedResult.resultId}`}
                   hint={`0〜${formatPoints(selectedResult.maxPointsMilli)}点（${formatPoints(selectedResult.pointIncrementMilli)}点単位）`}
@@ -848,7 +849,7 @@ function SubmissionGradingWorkspaceView({
                     />
                     <span>点</span>
                   </div>
-                </Field>
+                </Field>}
                 <Field
                   label="判定"
                   htmlFor={`grading-outcome-${selectedResult.resultId}`}
@@ -873,7 +874,7 @@ function SubmissionGradingWorkspaceView({
                     }}
                   >
                     <option value="correct">正解</option>
-                    <option
+                    {!workspace.test.correctnessOnly && <option
                       value="partial"
                       disabled={
                         selectedResult.requiresCompleteAnswer ||
@@ -882,7 +883,7 @@ function SubmissionGradingWorkspaceView({
                       }
                     >
                       一部正解
-                    </option>
+                    </option>}
                     <option value="incorrect">不正解</option>
                     <option value="blank">無解答</option>
                     <option value="unreadable">判読困難</option>
@@ -908,7 +909,7 @@ function SubmissionGradingWorkspaceView({
                     <option value="teacher_judgment">先生が採点を確認</option>
                     <option value="accepted_equivalent">別表記を正解と判断</option>
                     <option value="transcription_corrected">読み取りを修正</option>
-                    <option value="partial_credit">部分点</option>
+                    {!workspace.test.correctnessOnly && <option value="partial_credit">部分点</option>}
                     <option value="rubric_corrected">採点基準を修正</option>
                     <option value="scan_crop_issue">画像・読み取りの問題</option>
                     <option value="other">その他</option>

@@ -315,8 +315,9 @@ export function ResultDetailPage() {
           </p>
         </div>
         <div className="result-hero__score">
-          <span>得点</span>
+          <span>{data.correctnessOnly ? "正解数" : "得点"}</span>
           <Score
+            unit={data.correctnessOnly ? "問" : "点"}
             earned={formatPoints(data.earnedPointsMilli)}
             possible={formatPoints(data.possiblePointsMilli)}
           />
@@ -349,6 +350,7 @@ export function ResultDetailPage() {
             {data.questions.map((question) => (
               <ResultQuestionRow
                 question={question}
+                correctnessOnly={data.correctnessOnly}
                 scanAvailable={data.scanAvailable}
                 key={question.id}
               />
@@ -449,7 +451,7 @@ export function ResultDetailPage() {
               </li>
               <li>
                 <Icon name="check" size={17} />
-                合計点・得点率・問題文・解答・配点
+                {data.correctnessOnly ? "正解数・正答率・問題文・解答・正誤" : "合計点・得点率・問題文・解答・配点"}
               </li>
               <li>
                 <Icon name="check" size={17} />
@@ -637,9 +639,11 @@ export function ResultDetailPage() {
 function ResultQuestionRow({
   question,
   scanAvailable,
+  correctnessOnly,
 }: {
   question: ResultQuestion;
   scanAvailable: boolean;
+  correctnessOnly?: boolean;
 }) {
   return (
     <article className="result-question">
@@ -655,11 +659,11 @@ function ResultQuestionRow({
         </div>
         <div className="result-question__score">
           <StatusBadge status={question.outcome} />
-          <Score
+          {!correctnessOnly && <Score
             compact
             earned={formatPoints(question.awardedPointsMilli)}
             possible={formatPoints(question.maxPointsMilli)}
-          />
+          />}
         </div>
       </header>
       <div className="result-question__answer">

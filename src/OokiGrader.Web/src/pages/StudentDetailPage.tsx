@@ -675,7 +675,7 @@ function ProgressTab({ studentId }: { studentId: string }) {
       <Card>
         <div className="card__header">
           <div>
-            <h2>得点率の推移</h2>
+            <h2>{progress.data?.series.some(point => point.correctnessOnly) ? "得点率・正答率の推移" : "得点率の推移"}</h2>
             <p>
               テストごとの難易度は異なります。このグラフは学習効果を断定するものではありません。
             </p>
@@ -718,8 +718,8 @@ function ProgressTable({ series }: { series: ProgressPoint[] }) {
           <tr>
             <th>日付</th>
             <th>テスト</th>
-            <th>得点</th>
-            <th>得点率</th>
+            <th>得点・正解数</th>
+            <th>割合</th>
             <th>正解</th>
             <th>一部正解</th>
             <th>不正解</th>
@@ -739,6 +739,7 @@ function ProgressTable({ series }: { series: ProgressPoint[] }) {
                 <Score
                   compact
                   earned={formatPoints(point.earnedPointsMilli)}
+                  unit={point.correctnessOnly ? "問" : "点"}
                   possible={formatPoints(point.possiblePointsMilli)}
                 />
               </td>

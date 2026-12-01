@@ -97,7 +97,7 @@ internal static class AiProviderRuntime
     }
     public const string GeminiModel = AiProviderCatalog.GeminiDefaultModelId;
     public const string OpenRouterDefaultModel =
-        "google/gemini-3.1-flash-lite";
+        "anthropic/claude-haiku-5.5";
 
     public static string NormalizeProvider(string? provider) => provider switch
     {

@@ -3996,6 +3996,12 @@ namespace OokiGrader.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("locale");
 
+                    b.Property<int>("HaikuTemplatePassCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(2)
+                        .HasColumnName("haiku_template_pass_count");
+
                     b.Property<bool>("MaintenanceMode")
                         .HasColumnType("INTEGER")
                         .HasColumnName("maintenance_mode");
@@ -4045,6 +4051,8 @@ namespace OokiGrader.Infrastructure.Persistence.Migrations
 
                     b.ToTable("site_settings", null, t =>
                         {
+                            t.HasCheckConstraint("ck_site_settings_haiku_template_pass_count", "haiku_template_pass_count BETWEEN 1 AND 3");
+
                             t.HasCheckConstraint("ck_site_settings_retention", "scan_retention_calendar_months > 0");
 
                             t.HasCheckConstraint("ck_site_settings_scan_limits", "managed_scan_warning_bytes <= managed_scan_cleanup_target_bytes AND managed_scan_cleanup_target_bytes <= managed_scan_hard_limit_bytes");

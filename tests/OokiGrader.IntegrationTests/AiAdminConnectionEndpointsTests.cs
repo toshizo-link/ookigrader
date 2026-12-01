@@ -124,6 +124,58 @@ public sealed class AiAdminConnectionEndpointsTests
     }
 
     [Fact]
+    public async Task NewInstallationEnablesOpenRouterImageTasksWithOnlyKeyAndConfirmation()
+    {
+        await using var application = await AiAdminTestApplication.CreateAsync();
+        var response = await application.PostAsync("/api/v1/admin/ai-connections",
+            new { apiKey = "sk-or-v1-synthetic-setup-key-1234567", testAndEnable = true });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(1, application.OpenRouterClient.ProbeCount);
+        Assert.Equal(0, application.GeminiClient.ProbeCount);
+        Assert.Equal(0, await application.EnsureCurrentProfilesAsync());
+        await application.WithDatabaseAsync(async db =>
+        {
+            var connection = await db.AiConnections.AsNoTracking().SingleAsync();
+            Assert.Equal(AiProviders.OpenRouter, connection.Provider);
+            Assert.Equal("anthropic/claude-haiku-5.5", connection.ModelId);
+            Assert.Equal(300, connection.TimeoutSeconds);
+            var profiles = await db.AiTaskProfiles.AsNoTracking().Where(item => item.Active).ToArrayAsync();
+            Assert.Equal(4, profiles.Length);
+            Assert.All(profiles, profile => Assert.Equal(connection.Id, profile.AiConnectionId));
+            Assert.Contains(profiles, p => p.TaskType == AiTaskTypes.TemplateExtraction && p.ThinkingLevel == "medium");
+            Assert.Contains(profiles, p => p.TaskType == AiTaskTypes.InitialGrading
+                && p.ThinkingLevel == "low" && p.ProcessingStrategy == "queued_standard");
+        });
+    }
+
+    [Theory]
+    [InlineData("AIza-example-settings-test-key-1234567")]
+    [InlineData("AQ.example-settings-test-key-1234567")]
+    public async Task LegacyKeyOnlySetupKeepsGoogleCredentialsOnGemini(string key)
+    {
+        await using var application = await AiAdminTestApplication.CreateAsync();
+        var response = await application.PostAsync("/api/v1/admin/ai-connections",
+            new { apiKey = key, testAndEnable = true });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(0, application.OpenRouterClient.ProbeCount);
+        Assert.Equal(1, application.GeminiClient.ProbeCount);
+    }
+
+    [Theory]
+    [InlineData("AIza-example-settings-test-key-1234567", AiProviders.OpenRouter)]
+    [InlineData("AQ.example-settings-test-key-1234567", AiProviders.OpenRouter)]
+    [InlineData("sk-or-v1-example-settings-test-key-1234567", AiProviders.GeminiDirect)]
+    public async Task NeverProbesAnotherProvidersRecognizableCredential(string key, string provider)
+    {
+        await using var application = await AiAdminTestApplication.CreateAsync();
+        var response = await application.PostAsync("/api/v1/admin/ai-connections",
+            new { apiKey = key, provider, testAndEnable = true });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal(0, application.OpenRouterClient.ProbeCount);
+        Assert.Equal(0, application.GeminiClient.ProbeCount);
+    }
+
+    [Fact]
     public async Task GeminiAndOpenRouterCanCoexistButDuplicateProviderIsRejected()
     {
         await using var application = await AiAdminTestApplication.CreateAsync();
@@ -888,6 +940,26 @@ public sealed class AiAdminConnectionEndpointsTests
             Assert.Equal(4, active.Count);
             Assert.All(active, profile => Assert.Equal(
                 profile.TaskType == AiTaskTypes.InitialGrading ? "medium" : "high", profile.MediaResolution));
+        });
+    }
+
+    [Theory]
+    [InlineData(null, "medium")]
+    [InlineData("high", "high")]
+    public async Task OpenRouterTerraActivatesGradingWithChosenResolution(string? selected, string expected)
+    {
+        await using var app = await AiAdminTestApplication.CreateAsync();
+        var created = await app.PostAsync("/api/v1/admin/ai-connections", ConnectionBody(
+            "synthetic-terra-resolution-12345", AiProviders.OpenRouter, AiProviderCatalog.OpenRouterTerraModelId,
+            testAndEnable: true, initialGradingMediaResolution: selected));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var saved = await ReadJsonAsync(created);
+        Assert.Equal(expected, saved.RootElement.GetProperty("initialGradingMediaResolution").GetString());
+        await app.WithDatabaseAsync(async db =>
+        {
+            var profile = await db.AiTaskProfiles.SingleAsync(row => row.Active && row.TaskType == AiTaskTypes.InitialGrading);
+            Assert.Equal(expected, profile.MediaResolution);
+            Assert.Equal("low", profile.ThinkingLevel);
         });
     }
 

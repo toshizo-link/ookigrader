@@ -1424,6 +1424,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
             .Select(ToReviewNote)
             .ToArray();
         var questionOrdinal = 0;
+        var correctnessOnly = version.CorrectnessOnly;
 
         foreach (var page in validated.Pages
                      .OrderBy(item => SourceOrdinal(claim.Sources, item.SourceId))
@@ -1481,14 +1482,14 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
                     QuestionText = proposal.QuestionText,
                     QuestionType = proposal.QuestionType,
                     GradingMode = GradingModeFor(proposal.QuestionType),
-                    MaxPointsMilli = proposal.SuggestedPointsMilli,
+                    MaxPointsMilli = correctnessOnly ? 1_000 : proposal.SuggestedPointsMilli,
                     PointIncrementMilli =
-                        QuestionGradingDefaultPolicy.PointIncrementMilliFor(
+                        correctnessOnly ? 1_000 : QuestionGradingDefaultPolicy.PointIncrementMilliFor(
                             proposal.SuggestedPointsMilli),
                     AllowNonKanji =
                         proposal.AllowNonKanjiSuggestion,
                     RequiresCompleteAnswer =
-                        proposal.RequiresCompleteAnswerSuggestion,
+                        correctnessOnly || proposal.RequiresCompleteAnswerSuggestion,
                     AnswerOrderInsensitive =
                         proposal.AnswerOrderInsensitiveSuggestion,
                     RubricText = null,

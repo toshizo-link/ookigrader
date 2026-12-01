@@ -9,7 +9,8 @@ namespace OokiGrader.Host.Jobs;
 internal sealed record BuiltTemplateExtractionInstruction(
     string UserInstruction,
     string Fingerprint,
-    IReadOnlyList<TemplateExtractionPageManifest> Pages);
+    IReadOnlyList<TemplateExtractionPageManifest> Pages,
+    bool UsesSharedPassages);
 
 /// <summary>
 /// Composes the approved deterministic-unit extraction instruction from
@@ -189,8 +190,43 @@ internal static class TemplateExtractionInstructionBuilder
         do not replace other slots in the same context with additional blanks.
         """;
 
-    private const string PageCoverage =
+    private const string ConciseQuestionWording =
         """
+        Keep each question_text concise while preserving the printed wording
+        needed to locate and grade that slot.
+        """;
+
+    private const string HaikuFillBlankWording =
+        "Use shared_passages to transcribe a printed middle-question block with several independently scored fill-in slots, just ONCE per block. " +
+        "This field comes before questions. Read from the printed number AND its title through all definitions, introductory conditions, sentences, " +
+        "bullets/steps, clauses, formulas and final instructions until the next printed peer heading. Keep the original printed Japanese word-for-word, " +
+        "including inline circled digits. Each inline circled digit is a printed reference, NOT itself the answer and NOT a parent heading. " +
+        "Preserve the digits exactly even when the same digit reappears. Replace only each physical answer field (including its brackets, underline " +
+        "or preprinted solution) in the passage with an ASCII marker like {{3}} where 3 means that slot's absolute 1-based answer_slot_ordinal on THIS PAGE. " +
+        "Restart ordinals on each page; do not use the printed circled ID for these markers. Every ordinal in a covered middle-question block must appear " +
+        "exactly once in the passage, in order. Keep different middle questions separate. A table, graph, free response, or one-slot parent has no shared " +
+        "passage; in those rows transcribe its own entire printed prompt. Free-response example banks belong only in expected_answer and its rubric, " +
+        "with no placeholder in question_text of a separate response box.\n\n" +
+        "After transcribing the shared passages, emit every normal question row and all of its normal evidence, ordinal and score data. For a row covered by " +
+        "a shared passage, use a short, accurate local question_text with only the one target ［　］; the host will expand that passage into full question_text. " +
+        "Set is_embedded_fill_blank=true for these fill-in rows. Use the printed numbered parent in middle_question_label and use distinct minor_question_label " +
+        "values for its children, including a distinct local ordinal if the inline labels repeat. Never flatten a printed hierarchy to 設問. No answer may " +
+        "move to a different printed label. The shared_passages field is not a replacement for any row.";
+
+    private const string HaikuPrintedExamples =
+        "Preserve the worksheet's printed major/subquestion hierarchy and the complete verbatim stem in each applicable shared passage. " +
+        "Look at sidebars, captions, callouts and margin notes for printed model answers. " +
+        "When the printed layout or wording visibly ties examples to a particular free-response question, transcribe each of those examples " +
+        "into that question's model-answer field, retaining the printed grouping and any selection rule in its rubric. " +
+        "Keep a single free-response question together as a single question. Include only examples visibly tied to the question, and never invent examples. " +
+        "When the student must supply several examples, keep the entire printed example bank together in expected_answer and the required selection in the rubric. " +
+        "A single example is not a complete accepted_variant. Copy each graph or table answer exactly from its own printed label without adding explanatory words. " +
+        "For a standalone written response, copy only the printed question into question_text. After checking no model answer or printed example remains there, " +
+        "set filled_answer_removed=true, including when it is a standalone answer box without a blank token; put the answer bank in expected_answer only. " +
+        "In each shared passage retain every printed character, including short particles between an inline slot and the following verb.";
+
+    private static string PageCoverage(string questionWording) =>
+        $$"""
         WHOLE-SHEET COVERAGE
         Before writing question 1, locate the last scored item in every printed
         panel and the end of each numbered section, including continuations
@@ -201,8 +237,7 @@ internal static class TemplateExtractionInstructionBuilder
         when labels restart or appear out of alphabetical order. For a prompt
         asking for several examples in one box, retain the requested number and
         each distinct printed example as evidence for the teacher.
-        Keep each question_text concise while preserving the printed wording
-        needed to locate and grade that slot. Finish every section through its
+        {{questionWording}} Finish every section through its
         final item. Use the paper's reading order within each panel.
         """;
 
@@ -217,12 +252,67 @@ internal static class TemplateExtractionInstructionBuilder
         readable. Do not classify subject, type, answer style, split, or variation.
         """;
 
+    internal static bool UsesSharedFillBlankPassages(TemplateGenerationProfile profile, string? modelId) =>
+        profile.PromptSystem == TemplatePromptSystem.FillBlank && modelId == "anthropic/claude-haiku-5.5";
+
+    private const string BlankAnswerProposals = """
+        Answer each scorable question in this same extraction. First match any supplied answer key,
+        including a separate answer page or a keyed list elsewhere on the sheet, to its question.
+        Transcribe supplied answers as provided_model_answer with their actual source and page.
+        For a genuinely empty slot with no matching supplied answer, solve the printed question using
+        the entire passage, diagrams, units and your subject knowledge. Put the actual answer in
+        expected_answer, set answer_provenance=ai_proposed, answer_source=null and
+        requires_teacher_answer=false. The teacher reviews these proposals. A missing answer key
+        alone is never a reason to return unavailable. Apply this per slot, including when the
+        whole paper is blank. Read the complete sentence with each candidate inserted: it must fit
+        the words and units outside the box and answer the quantity or relationship actually asked.
+        For repeated circled references to the same term in a section, solve using all occurrences
+        together, including later definitions. Labels can restart in a new section. Check the direction
+        and magnitude of each relationship. Keep proposals out of question_text and shared passages.
+        If the question itself is absent, illegible, or genuinely underdetermined, set unavailable
+        and explain the specific missing evidence. Do not invent a problem from an empty answer grid.
+        """;
+
+    private const string WrittenResponseSections = """
+        On a teacher's unit_test_paper, a written response directly below or alongside the question
+        is a supplied answer even without a box, including handwriting or handwriting-style print.
+        Transcribe it with provided_model_answer. Include visible alternative examples in the answer
+        and its rubric. Only solve the question yourself if that response space is actually empty.
+        For each written response, copy the complete printed question, including every condition,
+        comparison and instruction, word for word into question_text. Preserve what it asks the student to do.
+        When 問1, 問2 restart under another printed section, use each distinct printed section heading
+        in major_question_label (or middle_question_label for a subsection). Keep the actual child labels.
+        Check uniqueness of the major/middle/minor tuple itself, including across sections and pages.
+        """;
+
+    private const string AnswerSheetLayout = """
+        If a later page is the matching filled-in key for an earlier blank answer sheet, emit the
+        questions once on the blank sheet and cite their answers from the key's actual page.
+        Keep the key page in pages with detected_answer_slot_count=0 and questions=[] when it
+        only repeats scored slots. A different worksheet with restarted numbers still has its own slots.
+        For separately scored sibling boxes under the same printed number use a distinguishing printed
+        unit or a local occurrence index in their labels. Never use the key's answer text as a label.
+        Follow vertical text down each column, then continue at the top of the next column to the left,
+        through the last handwritten or printed character inside the same response boundary.
+        """;
+
     public static BuiltTemplateExtractionInstruction Build(
         string requestKey,
         string unitId,
         TemplateGenerationProfile profile,
         bool rotationsWereApplied,
-        bool legacyOrientationContract = false)
+        bool legacyOrientationContract = false,
+        string? modelId = null) =>
+        BuildInstruction(requestKey, unitId, profile, rotationsWereApplied, legacyOrientationContract,
+            modelId, proposeBlankAnswers: !legacyOrientationContract);
+
+    internal static BuiltTemplateExtractionInstruction BuildBeforeBlankAnswerProposals(
+        string requestKey, string unitId, TemplateGenerationProfile profile, bool rotationsWereApplied, string? modelId) =>
+        BuildInstruction(requestKey, unitId, profile, rotationsWereApplied, false, modelId, proposeBlankAnswers: false);
+
+    private static BuiltTemplateExtractionInstruction BuildInstruction(
+        string requestKey, string unitId, TemplateGenerationProfile profile, bool rotationsWereApplied,
+        bool legacyOrientationContract, string? modelId, bool proposeBlankAnswers)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(requestKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(unitId);
@@ -303,15 +393,37 @@ internal static class TemplateExtractionInstructionBuilder
                 },
             },
         });
+        var useSharedPassages = !legacyOrientationContract && UsesSharedFillBlankPassages(profile, modelId);
+        var questionWording = useSharedPassages ? HaikuFillBlankWording : ConciseQuestionWording;
+        if (proposeBlankAnswers && profile.PromptSystem == TemplatePromptSystem.Standard)
+        {
+            questionWording = "Copy the printed question verbatim, including its directions, conditions and comparison. "
+                + "Keep any supplied answer in the answer fields.";
+        }
+        if (profile.CorrectnessOnly)
+        {
+            questionWording += "\nThis test is marked correct or incorrect only. Ignore printed point values. "
+                + "Use suggested_points_milli=1000 for every question; do not flag absent or ambiguous point values. "
+                + "Preserve every answer slot, its numbering, and the printed answer requirements.";
+        }
         var instruction = string.Join(
             "\n\n",
             legacyOrientationContract ? LegacyOrientationGate : OrientationInstruction,
-            CommonCore,
-            selectedSystem,
+            proposeBlankAnswers ? string.Concat(CommonCore, "\n\n", BlankAnswerProposals) : CommonCore,
+            proposeBlankAnswers ? profile.PromptSystem switch
+            {
+                TemplatePromptSystem.Standard => string.Concat(selectedSystem, "\n\n", WrittenResponseSections),
+                TemplatePromptSystem.ClassPlacement => string.Concat(selectedSystem, "\n\n", AnswerSheetLayout),
+                _ => selectedSystem,
+            } : selectedSystem,
             PaperMetadata,
-            legacyOrientationContract ? string.Empty : PageCoverage,
+            legacyOrientationContract ? string.Empty : PageCoverage(questionWording),
             "IMMUTABLE GENERATION CONTEXT AND REQUEST CONTRACT",
             requestContract);
+        if (useSharedPassages)
+        {
+            instruction += "\n\n" + HaikuPrintedExamples;
+        }
         var fingerprintInput = string.Join(
             "\n",
             legacyOrientationContract ? "orientation-gate-v1" : OrientationFragmentVersion,
@@ -327,6 +439,7 @@ internal static class TemplateExtractionInstructionBuilder
         return new BuiltTemplateExtractionInstruction(
             instruction,
             fingerprint,
-            pages);
+            pages,
+            useSharedPassages);
     }
 }

@@ -71,6 +71,18 @@ describe("TemplateCreatePage", () => {
     expect(container.querySelector('input[type="file"]')).toBeInTheDocument();
   });
 
+  it("plans correctness-only tests without point allocations", async () => {
+    const { container } = renderPage();
+    selectSettings("hop", "社会");
+    fireEvent.change(screen.getByLabelText("配点"), { target: { value: "binary" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["pdf"], "暗記.pdf", { type: "application/pdf" })] },
+    });
+    await waitFor(() => expect(mocks.createBatch).toHaveBeenCalledWith(
+      expect.objectContaining({ testType: "hop", correctnessOnly: true }),
+    ));
+  });
+
   it("requires answer style only for Other before showing upload", () => {
     const { container } = renderPage();
     fireEvent.change(screen.getByLabelText("試験タイプ"), {

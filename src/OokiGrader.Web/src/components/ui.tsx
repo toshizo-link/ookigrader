@@ -635,15 +635,17 @@ export function Score({
   earned,
   possible,
   compact = false,
+  unit = "点",
 }: {
   earned: string;
   possible: string;
   compact?: boolean;
+  unit?: "点" | "問";
 }) {
   return (
     <span className={classNames("score", compact && "score--compact")}>
       <strong>{earned}</strong>
-      <span>/ {possible}点</span>
+      <span>/ {possible}{unit}</span>
     </span>
   );
 }

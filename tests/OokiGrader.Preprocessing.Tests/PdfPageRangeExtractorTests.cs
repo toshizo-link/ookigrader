@@ -79,6 +79,28 @@ public sealed class PdfPageRangeExtractorTests
     }
 
     [Fact]
+    public async Task CapturesTheWholeUprightReviewImageSetOnlyWhenRequestedAndWithinLimit()
+    {
+        var service = CreateService();
+        var pages = await Task.WhenAll(CreateProcessedPage(service, SKColors.Blue, 1),
+            CreateProcessedPage(service, SKColors.Red, 2));
+        var source = PreprocessedDocumentEncoder.ToPdf(pages);
+        var extractor = new PdfPageRangeExtractor(service);
+        var rotations = new Dictionary<int, int> { [2] = 90 };
+        var plain = await extractor.ExtractForProviderAsync(new MemoryStream(source), "paper.pdf", 1, 2, rotations, 1_000_000);
+        var reviewed = await extractor.ExtractWithReviewPagesAsync(new MemoryStream(source), "paper.pdf", 1, 2, rotations, 1_000_000);
+        var small = await extractor.ExtractWithReviewPagesAsync(new MemoryStream(source), "paper.pdf", 1, 2, rotations, 1);
+        Assert.Empty(plain.ReviewPageImages);
+        Assert.Empty(small.ReviewPageImages);
+        Assert.Equal(plain.Sha256, reviewed.Sha256);
+        Assert.Equal(plain.Sha256, small.Sha256);
+        Assert.Equal(2, reviewed.ReviewPageImages.Count);
+        Assert.All(reviewed.ReviewPageImages, page => Assert.Equal("image/png", page.MimeType));
+        Assert.Equal(reviewed.ReviewPageImages[0].Height, reviewed.ReviewPageImages[1].Width);
+        Assert.Equal(reviewed.ReviewPageImages[0].Width, reviewed.ReviewPageImages[1].Height);
+    }
+
+    [Fact]
     public async Task ExtractsAnEarlyRangeWithoutTreatingItAsADocumentPageLimit()
     {
         var service = CreateService();

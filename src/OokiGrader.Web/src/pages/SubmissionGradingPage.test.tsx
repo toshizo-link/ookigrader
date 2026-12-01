@@ -59,6 +59,17 @@ afterEach(() => {
 });
 
 describe("SubmissionGradingPage workflow", () => {
+  it("shows the verdict editor and question counts on a correctness-only test", () => {
+    const workspace = makeWorkspace();
+    workspace.test.correctnessOnly = true;
+    queryState.data = { workspace, etag: '"12"' };
+    renderPage();
+    expect(screen.getByText("正解数")).toBeVisible();
+    expect(screen.getByLabelText("判定")).toBeVisible();
+    expect(screen.queryByLabelText("点数")).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "一部正解" })).not.toBeInTheDocument();
+  });
+
   it.each([
     ["ai_always_review", 9900, "ひな形で、この設問は毎回先生が確認する設定になっています。", "確信度 99%"],
     ["ai_low_confidence", 5000, "AIの確信度が50%未満です。元の答案を確認してください。", "確信度 50%未満"],

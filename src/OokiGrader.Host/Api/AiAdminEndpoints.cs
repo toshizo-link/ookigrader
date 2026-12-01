@@ -22,7 +22,6 @@ public static class AiAdminEndpoints
         "GET:/api/v1/admin/pricing-snapshots";
     private const string EvaluationListRoute =
         "GET:/api/v1/admin/ai-task-profiles/{profileId}/evaluations";
-    private const string SelectedModel = AiProviderRuntime.GeminiModel;
     private const int DefaultMetricsDays = 30;
     private const int MaximumMetricsDays = 90;
     private const int MaximumLatencySamples = 50_000;
@@ -129,12 +128,6 @@ public static class AiAdminEndpoints
             return ProviderFeatureDisabled(context);
         }
 
-        if (request.TestAndEnable == true
-            && provider != AiProviders.GeminiDirect)
-        {
-            return AutomaticSetupRequiresGemini(context);
-        }
-
         if (await db.AiConnections.AnyAsync(
                 connection => connection.Provider == provider
                     && connection.State != "disabled",
@@ -157,7 +150,7 @@ public static class AiAdminEndpoints
             ModelId = modelId,
             InitialGradingMediaResolution = request.InitialGradingMediaResolution ?? "medium",
             TimeoutSeconds = Math.Clamp(request.TimeoutSeconds
-                ?? (provider == AiProviders.GeminiDirect ? 300 : 75), 5, 300),
+                ?? 300, 5, 300),
             ConcurrencyLimit = Math.Clamp(request.ConcurrencyLimit ?? 2, 1, 16),
             State = "pending_probe",
             CreatedByStaffUserId = ApiHelpers.StaffId(principal),
@@ -305,23 +298,6 @@ public static class AiAdminEndpoints
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        var validation = ValidateConnectionRequest(
-            request,
-            requireApiKey: false);
-        if (validation is not null)
-        {
-            return validation(context);
-        }
-
-
-        _ = TryResolveConnectionSelection(
-            request,
-            out var provider,
-            out var modelId);
-        var apiKey = string.IsNullOrEmpty(request.ApiKey)
-            ? null
-            : request.ApiKey;
-
         var connection = await db.AiConnections
             .Include(item => item.TaskProfiles)
             .SingleOrDefaultAsync(
@@ -332,6 +308,11 @@ public static class AiAdminEndpoints
             return Results.NotFound();
         }
 
+        request = request with { Provider = request.Provider ?? connection.Provider, ModelId = request.ModelId ?? connection.ModelId };
+        var validation = ValidateConnectionRequest(request, requireApiKey: false);
+        if (validation is not null) return validation(context);
+        _ = TryResolveConnectionSelection(request, out var provider, out var modelId);
+        var apiKey = string.IsNullOrEmpty(request.ApiKey) ? null : request.ApiKey;
 
         if (connection.Provider != provider)
         {
@@ -346,12 +327,6 @@ public static class AiAdminEndpoints
         if (!providerFeaturePolicy.IsEnabled(connection.Provider))
         {
             return ProviderFeatureDisabled(context);
-        }
-
-        if (request.TestAndEnable == true
-            && connection.Provider != AiProviders.GeminiDirect)
-        {
-            return AutomaticSetupRequiresGemini(context);
         }
 
         if (!ApiHelpers.TryReadExpectedRevision(
@@ -392,7 +367,7 @@ public static class AiAdminEndpoints
                     ? connection.CredentialRevision
                     : checked(connection.CredentialRevision + 1),
                 TimeoutSeconds = Math.Clamp(request.TimeoutSeconds
-                    ?? (provider == AiProviders.GeminiDirect ? 300 : 75), 5, 300),
+                    ?? connection.TimeoutSeconds, 5, 300),
                 ConcurrencyLimit = Math.Clamp(
                     request.ConcurrencyLimit ?? 2,
                     1,
@@ -533,7 +508,7 @@ public static class AiAdminEndpoints
         connection.KeyFingerprint = Fingerprint(apiKey);
         connection.CredentialRevision = nextCredentialRevision;
         connection.TimeoutSeconds = Math.Clamp(request.TimeoutSeconds
-            ?? (provider == AiProviders.GeminiDirect ? 300 : 75), 5, 300);
+            ?? connection.TimeoutSeconds, 5, 300);
         connection.ConcurrencyLimit = Math.Clamp(request.ConcurrencyLimit ?? 2, 1, 16);
         connection.EndpointProfile = AiProviderCatalog.GetEndpointProfile(provider);
         connection.ModelId = modelId;
@@ -891,13 +866,15 @@ public static class AiAdminEndpoints
             ApplyProbeResult(connection, result, now, preserveBatchProbe: true);
         }
         var imageTasksReady = IsSuccessfulImageProbe(connection, result);
-        await using var transaction = imageTasksReady
-            && connection.Provider == AiProviders.GeminiDirect
+        var maintainActiveProfiles = imageTasksReady && (connection.Provider == AiProviders.GeminiDirect
+            || await db.AiTaskProfiles.AnyAsync(item => item.AiConnectionId == connection.Id
+                && item.Active && item.TaskType == AiTaskTypes.InitialGrading, cancellationToken));
+        await using var transaction = maintainActiveProfiles
                 ? await db.Database.BeginTransactionAsync(cancellationToken)
                 : null;
         if (imageTasksReady)
         {
-            if (connection.Provider == AiProviders.GeminiDirect)
+            if (maintainActiveProfiles)
             {
                 await ReconcileCurrentProfilesAsync(
                     db,
@@ -905,7 +882,7 @@ public static class AiAdminEndpoints
                     ApiHelpers.StaffId(principal),
                     promptCatalog,
                     now,
-                    replaceOtherProviders: true,
+                    replaceOtherProviders: false,
                     cancellationToken: cancellationToken);
                 AddAudit(
                     db,
@@ -2442,15 +2419,6 @@ public static class AiAdminEndpoints
         }
     }
 
-    private static IResult AutomaticSetupRequiresGemini(
-        HttpContext context) =>
-        ApiHelpers.Problem(
-            context,
-            StatusCodes.Status422UnprocessableEntity,
-            "AI_AUTOMATIC_SETUP_REQUIRES_GEMINI",
-            "自動設定にはGeminiを使用してください",
-            "OpenRouterは詳細設定として保存し、個別に接続確認してください。");
-
     private static IResult AutomaticProbeFailed(
         HttpContext context,
         AiCapabilityProbeResult result)
@@ -2491,12 +2459,16 @@ public static class AiAdminEndpoints
         IAiProviderFeaturePolicy providerFeaturePolicy,
         CancellationToken cancellationToken = default)
     {
+        var gradingConnectionId = await db.AiTaskProfiles
+            .Where(profile => profile.Active && profile.TaskType == AiTaskTypes.InitialGrading)
+            .Select(profile => profile.AiConnectionId)
+            .SingleOrDefaultAsync(cancellationToken);
         var connection = await db.AiConnections
-            .SingleOrDefaultAsync(connection =>
-                connection.Provider == AiProviders.GeminiDirect
-                && connection.State == "active"
-                && connection.LastCapabilityProbeState == "passed",
-                cancellationToken);
+            .Where(connection => connection.State == "active"
+                && connection.LastCapabilityProbeState == "passed"
+                && (connection.Id == gradingConnectionId || connection.Provider == AiProviders.GeminiDirect))
+            .OrderByDescending(connection => connection.Id == gradingConnectionId)
+            .FirstOrDefaultAsync(cancellationToken);
         if (connection is null
             || !providerFeaturePolicy.IsEnabled(connection.Provider)
             || !IsImageTaskConnectionReady(connection))
@@ -2576,7 +2548,7 @@ public static class AiAdminEndpoints
                 maxOutputTokens = current.MaxOutputTokens;
                 customGradingProfileId = current.Id;
             }
-            var matchGradingResolution = connection.Provider == AiProviders.GeminiDirect
+            var matchGradingResolution = AiProviderCatalog.SupportsInitialGradingResolution(connection.Provider, connection.ModelId)
                 && taskType == AiTaskTypes.InitialGrading;
             var target = await db.AiTaskProfiles
                 .Where(profile =>
@@ -2741,7 +2713,7 @@ public static class AiAdminEndpoints
                 connection.Provider,
                 connection.ModelId,
                 taskType),
-            MediaResolution = connection.Provider == AiProviders.GeminiDirect && taskType == AiTaskTypes.InitialGrading
+            MediaResolution = AiProviderCatalog.SupportsInitialGradingResolution(connection.Provider, connection.ModelId) && taskType == AiTaskTypes.InitialGrading
                 ? connection.InitialGradingMediaResolution
                 : "high",
             MaxOutputTokens = Math.Clamp(maxOutputTokens, 64, 65_536),
@@ -2764,7 +2736,7 @@ public static class AiAdminEndpoints
             configured = !string.IsNullOrWhiteSpace(connection.SecretReference),
             connection.KeyFingerprint,
             connection.ModelId,
-            initialGradingMediaResolution = connection.Provider == AiProviders.GeminiDirect
+            initialGradingMediaResolution = AiProviderCatalog.SupportsInitialGradingResolution(connection.Provider, connection.ModelId)
                 ? connection.InitialGradingMediaResolution
                 : null,
             connection.State,
@@ -3001,9 +2973,9 @@ public static class AiAdminEndpoints
         bool requireApiKey)
     {
         var apiKeySupplied = !string.IsNullOrEmpty(request.ApiKey);
-        if (!TryResolveConnectionSelection(request, out var provider, out _)
+        if (!TryResolveConnectionSelection(request, out var provider, out var modelId)
             || (request.InitialGradingMediaResolution is { } resolution
-                && (provider != AiProviders.GeminiDirect || resolution is not ("high" or "medium")))
+                && (!AiProviderCatalog.SupportsInitialGradingResolution(provider, modelId) || resolution is not ("high" or "medium")))
             || (requireApiKey && !apiKeySupplied)
             || (apiKeySupplied
                 && (string.IsNullOrWhiteSpace(request.ApiKey)
@@ -3028,12 +3000,21 @@ public static class AiAdminEndpoints
         out string provider,
         out string modelId)
     {
-        provider = AiProviderRuntime.NormalizeProvider(request.Provider);
+        var key = request.ApiKey;
+        var issuer = key?.StartsWith("sk-or-", StringComparison.Ordinal) == true ? AiProviders.OpenRouter
+            : key?.StartsWith("AIza", StringComparison.Ordinal) == true || key?.StartsWith("AQ.", StringComparison.Ordinal) == true
+                ? AiProviders.GeminiDirect : null;
+        // Pre-OpenRouter clients could omit both provider and model when saving their Gemini key.
+        provider = string.IsNullOrEmpty(request.Provider)
+            ? issuer ?? (request.ModelId?.Contains('/', StringComparison.Ordinal) == true
+                ? AiProviders.OpenRouter : AiProviders.GeminiDirect)
+            : AiProviderRuntime.NormalizeProvider(request.Provider);
         modelId = string.IsNullOrWhiteSpace(request.ModelId)
             && AiProviderCatalog.IsSupportedProvider(provider)
                 ? AiProviderRuntime.DefaultModel(provider)
                 : request.ModelId?.Trim() ?? string.Empty;
-        return AiProviderCatalog.IsSupportedProvider(provider)
+        return (issuer is null || issuer == provider)
+            && AiProviderCatalog.IsSupportedProvider(provider)
             && AiProviderCatalog.IsModelIdValid(provider, modelId);
     }
 

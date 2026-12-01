@@ -911,14 +911,25 @@ internal static class AdminEndpoints
 
         var settings = await database.SiteSettings
             .SingleAsync(cancellationToken);
+        IResult RevisionMismatch() => ApiHelpers.Problem(
+            context, StatusCodes.Status412PreconditionFailed, "REVISION_MISMATCH",
+            "設定が更新されています", "最新の設定を読み込み直してから保存してください。");
         if (settings.Revision != expectedRevision)
         {
-            return ApiHelpers.Problem(
-                context,
-                StatusCodes.Status412PreconditionFailed,
-                "REVISION_MISMATCH",
-                "設定が更新されています",
-                "最新の設定を読み込み直してから保存してください。");
+            return RevisionMismatch();
+        }
+
+        if (request.HaikuTemplatePassCount is int passCount)
+        {
+            if (passCount is < 1 or > 3)
+            {
+                return ApiHelpers.Problem(
+                    context, StatusCodes.Status400BadRequest, "INVALID_TEMPLATE_PASS_COUNT",
+                    "ひな形作成の回数が正しくありません",
+                    "作成と照合を合わせて1〜3回で指定してください。");
+            }
+
+            settings.HaikuTemplatePassCount = passCount;
         }
 
         if (request.SchoolName is not null)
@@ -945,7 +956,14 @@ internal static class AdminEndpoints
             settings.TimeZone = request.TimeZone;
         }
 
-        await database.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await database.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return RevisionMismatch();
+        }
         await audit.AppendAsync(
             new AuditWrite(
                 "site.settings.updated",
@@ -997,6 +1015,7 @@ internal static class AdminEndpoints
             managedScanWarningBytes = settings.ManagedScanWarningBytes,
             physicalFreeReserveBytes = settings.PhysicalFreeReserveBytes,
             scanRetentionCalendarMonths = settings.ScanRetentionCalendarMonths,
+            haikuTemplatePassCount = settings.HaikuTemplatePassCount,
             maintenanceMode = settings.MaintenanceMode,
             revision = settings.Revision,
         };
@@ -1298,5 +1317,6 @@ internal static class AdminEndpoints
     private sealed record SiteSettingsPatch(
         string? SchoolName,
         string? TimeZone,
-        long? Revision);
+        long? Revision,
+        int? HaikuTemplatePassCount = null);
 }

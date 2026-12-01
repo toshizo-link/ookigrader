@@ -216,6 +216,31 @@ public sealed class OpenRouterClientTests
     }
 
     [Theory]
+    [InlineData(AiProviderCatalog.OpenRouterTerraModelId, "MEDIA_RESOLUTION_LOW", "low")]
+    [InlineData(AiProviderCatalog.OpenRouterTerraModelId, "MEDIA_RESOLUTION_MEDIUM", "high")]
+    [InlineData(AiProviderCatalog.OpenRouterTerraModelId, "MEDIA_RESOLUTION_HIGH", "original")]
+    [InlineData(AiProviderCatalog.OpenRouterHaikuModelId, "MEDIA_RESOLUTION_MEDIUM", null)]
+    public async Task InitialGradingPreservesSupportedImageDetail(string model, string resolution, string? expected)
+    {
+        var client = new OpenRouterClient(new HttpClient(new DelegateHandler(async (request, token) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var parts = body.RootElement.GetProperty("messages")[1].GetProperty("content");
+            var image = parts[1].GetProperty("image_url");
+            Assert.Equal(expected, image.TryGetProperty("detail", out var detail) ? detail.GetString() : null);
+            Assert.StartsWith("data:image/png;base64,", image.GetProperty("url").GetString());
+            Assert.False(parts[2].GetProperty("file").TryGetProperty("detail", out _));
+            return JsonResponse(JsonSerializer.Serialize(new
+            {
+                model, id = "generation-image-detail",
+                choices = new[] { new { message = new { role = "assistant", content = "{\"ok\":true}" }, finish_reason = "stop" } },
+            }));
+        })));
+        await client.GenerateAsync(Connection() with { ModelId = model }, Encoding.ASCII.GetBytes(TestCredential),
+            Request(Media("image/png", [1]), Media("application/pdf", [2])) with { MediaResolution = resolution });
+    }
+
+    [Theory]
     [InlineData("MINIMAL", "minimal")]
     [InlineData("LOW", "low")]
     [InlineData("MEDIUM", "medium")]

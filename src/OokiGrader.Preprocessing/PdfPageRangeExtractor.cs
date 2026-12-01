@@ -17,14 +17,28 @@ public sealed class PdfPageRangeExtractor(
         CancellationToken cancellationToken = default) =>
         ExtractForProviderAsync(source, sourceName, firstPage, lastPage, rotations, 0, cancellationToken);
 
-    public async Task<DerivedPdfResult> ExtractForProviderAsync(
+    public Task<DerivedPdfResult> ExtractForProviderAsync(
         Stream source,
         string sourceName,
         int firstPage,
         int lastPage,
         IReadOnlyDictionary<int, int> rotations,
         int maximumProviderMediaBytes,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ExtractCoreAsync(source, sourceName, firstPage, lastPage, rotations, maximumProviderMediaBytes,
+            includeReviewPages: false, cancellationToken);
+
+    public Task<DerivedPdfResult> ExtractWithReviewPagesAsync(
+        Stream source, string sourceName, int firstPage, int lastPage,
+        IReadOnlyDictionary<int, int> rotations, int maximumProviderMediaBytes,
+        CancellationToken cancellationToken = default) =>
+        ExtractCoreAsync(source, sourceName, firstPage, lastPage, rotations, maximumProviderMediaBytes,
+            includeReviewPages: true, cancellationToken);
+
+    private async Task<DerivedPdfResult> ExtractCoreAsync(
+        Stream source, string sourceName, int firstPage, int lastPage,
+        IReadOnlyDictionary<int, int> rotations, int maximumProviderMediaBytes,
+        bool includeReviewPages, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceName);
@@ -99,6 +113,10 @@ public sealed class PdfPageRangeExtractor(
         {
             BookSpreadDetails = BookSpreadViews.Create(
                 selectedPages, firstPage, maximumProviderMediaBytes - pdf.Length, cancellationToken),
+            ReviewPageImages = includeReviewPages &&
+                selectedPages.Sum(page => (long)page.NormalizedPng.Bytes.Length) <= maximumProviderMediaBytes
+                ? selectedPages.Select(page => page.NormalizedPng).ToArray()
+                : [],
         };
     }
 }

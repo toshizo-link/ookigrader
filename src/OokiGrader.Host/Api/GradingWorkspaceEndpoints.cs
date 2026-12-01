@@ -218,6 +218,7 @@ public static partial class ResultsEndpoints
             test = new
             {
                 templateVersionId = session.TemplateVersionId,
+                session.TemplateVersion.CorrectnessOnly,
                 templateVersionNumber = session.TemplateVersion.VersionNumber,
                 title = session.TemplateTitleSnapshot ?? template.Title,
                 subject = session.TemplateSubjectSnapshot ?? template.Subject,

@@ -28,6 +28,10 @@ public static class ResultReportSourceHasher
         Append(hash, report.PossiblePointsMilli);
         Append(hash, report.IsCorrectedGrade);
         Append(hash, report.IncludeTeacherComments);
+        if (report.CorrectnessOnly)
+        {
+            Append(hash, "correctnessOnly");
+        }
         if (report.AlwaysShowQuestionPoints)
         {
             Append(hash, "alwaysShowQuestionPoints");

@@ -16,16 +16,21 @@ const queryState = vi.hoisted(() => ({
   connectionsReload: vi.fn(),
   profilesReload: vi.fn(),
   healthReload: vi.fn(),
+  passesReload: vi.fn(),
   maintenanceMode: false,
 }));
 
 const apiState = vi.hoisted(() => ({
   post: vi.fn(),
   put: vi.fn(),
+  patch: vi.fn(),
 }));
 
 vi.mock("../hooks/useApiQuery", () => ({
   useApiQuery: (key: string) => {
+    if (key === "admin-haiku-template-passes") {
+      return { data: { haikuTemplatePassCount: 2, revision: 7 }, status: "success", reload: queryState.passesReload };
+    }
     if (key === "admin-ai-connections") {
       return {
         data: {
@@ -88,6 +93,7 @@ vi.mock("../lib/api", async () => {
       ...actual.api,
       post: apiState.post,
       put: apiState.put,
+      patch: apiState.patch,
     },
   };
 });
@@ -141,6 +147,18 @@ afterEach(() => {
 });
 
 describe("AdminPage AI configuration", () => {
+  it("shows the total Haiku calls and saves a changed pass count with the site revision", async () => {
+    renderPage();
+    fireEvent.click(screen.getByText("ひな形作成の詳細設定"));
+    const select = screen.getByRole("combobox", { name: "Haiku 5.5の作成・照合回数" });
+    expect(select).toHaveValue("2");
+    expect(within(select).getByText("2回（作成1回＋照合1回）")).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "回数を保存" }));
+    await waitFor(() => expect(queryState.passesReload).toHaveBeenCalledOnce());
+    expect(apiState.patch).toHaveBeenCalledWith("/admin/settings/site", { haikuTemplatePassCount: 1, revision: 7 });
+  });
+
   it("tests, saves, and enables every AI feature in one action", async () => {
     let finishSave: (() => void) | undefined;
     apiState.post.mockReturnValue(
@@ -258,7 +276,7 @@ describe("AdminPage AI configuration", () => {
     ).toBeVisible();
   });
 
-  it("keeps optional OpenRouter setup on the manual recheck flow", async () => {
+  it("defaults new installations to a probed OpenRouter image model and offers Terra", async () => {
     renderPage();
 
     const openRouterCard = screen
@@ -273,17 +291,19 @@ describe("AdminPage AI configuration", () => {
 
     expect(
       screen.getByText(
-        "APIキーを暗号化して保存します。保存後、「再確認」で接続を確認してください。",
+        "入力したキーをすぐに接続確認し、成功した場合だけ暗号化して保存します。",
       ),
     ).toBeVisible();
-    fireEvent.change(screen.getByLabelText(/OpenRouterモデルID/), {
-      target: { value: "google/gemini-3.1-flash-lite" },
-    });
+    expect(screen.getByLabelText(/OpenRouterモデルID/)).toHaveValue("anthropic/claude-haiku-5.5");
+    expect(document.querySelector('#openrouter-model-options option[value="openai/gpt-6.1-terra"]')).toBeTruthy();
     expect(screen.queryByLabelText("初回採点の画像解像度")).toBeNull();
+    fireEvent.change(screen.getByLabelText(/OpenRouterモデルID/), { target: { value: "openai/gpt-6.1-terra" } });
+    expect(screen.getByLabelText("初回採点の画像解像度")).toHaveValue("medium");
+    fireEvent.change(screen.getByLabelText(/OpenRouterモデルID/), { target: { value: "anthropic/claude-haiku-5.5" } });
     fireEvent.change(screen.getByLabelText(/OpenRouter APIキー/), {
       target: { value: "sk-or-test-openrouter-key-1234567890" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "暗号化して保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "接続を確認して有効化" }));
 
     await waitFor(() => {
       expect(apiState.post).toHaveBeenCalledWith(
@@ -291,15 +311,16 @@ describe("AdminPage AI configuration", () => {
         expect.objectContaining({
           apiKey: "sk-or-test-openrouter-key-1234567890",
           provider: "openRouter",
-          modelId: "google/gemini-3.1-flash-lite",
-          testAndEnable: false,
+          modelId: "anthropic/claude-haiku-5.5",
+          timeoutSeconds: 300,
+          testAndEnable: true,
         }),
         expect.objectContaining({ idempotencyKey: expect.any(String) }),
       );
     });
     expect(
       await screen.findByText(
-        "OpenRouterのAPIキーを保存しました。「再確認」を押して接続を確認してください。",
+        "OpenRouterの接続を確認して保存しました。ひな形作成と通常採点を利用できます。",
       ),
     ).toBeVisible();
   });
@@ -469,7 +490,7 @@ describe("AdminPage AI configuration", () => {
 
     expect(
       await screen.findByText(
-        "OpenRouterとの接続と必要な機能を確認しました。既定のAI機能はGemini設定を使用します。",
+        "OpenRouterとの接続を確認しました。使用中のモデルは「利用中のAI機能」で確認できます。",
       ),
     ).toBeVisible();
     expect(

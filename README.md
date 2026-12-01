@@ -215,7 +215,7 @@ For an unattended development setup, `Security__BootstrapToken` can provide the 
 
 The liveness and readiness probes are available at `/health/live` and `/health/ready`. Development OpenAPI JSON is available at `/openapi/v1.json`.
 
-### Configure Gemini
+### Configure an official Gemini connection
 
 After bootstrap, open the administrator AI settings, add or replace the Gemini
 API key, and choose **接続を確認して有効化**. The host tests the supplied
@@ -232,7 +232,7 @@ development stores it in an authenticated encrypted file bound to the
 persistent ASP.NET Core Data Protection key ring under `Data:Root`, so a normal
 Host restart does not require the key to be entered again. This macOS store is
 development-only; moving the data root or restoring it on another machine still
-requires re-entry. The default grading model is `gemini-3.8-flash`. Its
+requires re-entry. The Gemini connection starts with `gemini-3.8-flash`. Its
 template extraction profile uses `MEDIUM` thinking. Immediate and Batch grading
 use `LOW` thinking. Each template unit
 gets one extraction pass. Each answer sheet gets one grading pass, with separate
@@ -293,17 +293,17 @@ persistent installation manifest, then delegates to the guarded upgrade flow.
 It still requires maintenance mode and the identifiers of a fresh verified
 backup; model changes do not bypass the normal data-safety boundary.
 
-### Configure OpenRouter (optional)
+### Configure OpenRouter on a new installation
 
-The same administrator screen can store one OpenRouter connection separately
-from Gemini. OpenRouter does not use Gemini's one-step `testAndEnable` path:
-save the advanced connection first, then explicitly run **再確認**. Use a
-school-controlled key and an exact OpenRouter model slug. The host fixes the
-endpoint to `https://openrouter.ai/api/v1/`, requires parameter-compatible
-routing, denies data-collection routes, requires Zero Data Retention, and runs
-an image plus strict-structured-output capability test during that manual
-recheck. A connection that cannot accept images remains blocked; separately
-evaluated profiles still require the advanced manual activation workflow.
+Open **管理 → AI設定 → OpenRouter接続 → 接続を追加**. Enter a school-controlled
+API key and a model ID such as `anthropic/claude-haiku-5.5`, then select
+**接続を確認して有効化**. The first setup screen on a new host offers OpenRouter.
+Hosts with an active provider retain their configuration during an upgrade.
+OpenRouter grading runs immediately. The host uses `https://openrouter.ai/api/v1/`
+and requests parameter-compatible, zero-retention routes that deny data collection.
+Check the provider and model under **利用中のAI機能** and try the school's own
+answer sheet when changing the model. See the
+[OpenRouter setup guide (Japanese PDF)](output/pdf/OokiGrader-0.9.27-OpenRouter-Setup-JA.pdf).
 
 Pricing is stored per provider and exact model from an official provider URL.
 Gemini usage is settled from returned token counts and the approved price
@@ -315,8 +315,7 @@ cost as free, and records the routed provider for audit.
 `deepseek/deepseek-v4-flash-0731` snapshot are text-only. Both passed a live
 structured-text probe but rejected the supplied Japanese worksheet image, so
 they are not eligible for template generation, name reading, or image grading.
-Gemini 3.7 Flash remains the checked-in default and there is no automatic
-cross-provider failover. See the
+See the
 [visual-workflow eligibility report](output/accuracy/openrouter-deepseek-v4-vs-gemini-report-2026-08-05.md).
 
 ## Test and quality checks
@@ -536,10 +535,9 @@ The specification is the target design; [Implementation status](docs/implementat
 - Test images remain on the host except for approved, short-lived normalized
   pages sent to the active, image-capable Gemini or OpenRouter profile for
   template creation, name reading, or grading.
-- The checked-in default uses a school-supplied official Gemini API key.
-  An optional school-supplied OpenRouter connection is supported, but only a
-  model that passes both the image capability probe and the school accuracy
-  gate can be activated. Cross-provider failover is intentionally disabled.
+- New installations offer a school-supplied OpenRouter key by default. Schools
+  can also select the official Gemini connection. AI drafts and grading use
+  the verified connection selected by the administrator.
 - AI output is advisory until it passes confidence rules or a teacher confirms it.
 - Teachers never draw question boxes or enter coordinates. The selected AI
   provider receives complete normalized pages and matches each logical question

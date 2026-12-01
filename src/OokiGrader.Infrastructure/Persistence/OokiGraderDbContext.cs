@@ -147,6 +147,9 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
             {
                 table.HasCheckConstraint("ck_site_settings_singleton", "id = 'site'");
                 table.HasCheckConstraint(
+                    "ck_site_settings_haiku_template_pass_count",
+                    "haiku_template_pass_count BETWEEN 1 AND 3");
+                table.HasCheckConstraint(
                     "ck_site_settings_scan_limits",
                     "managed_scan_warning_bytes <= managed_scan_cleanup_target_bytes " +
                     "AND managed_scan_cleanup_target_bytes <= managed_scan_hard_limit_bytes");
@@ -157,6 +160,7 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
             builder.HasKey(entity => entity.Id);
             builder.Property(entity => entity.Id).HasMaxLength(8);
             builder.Property(entity => entity.SchoolName).HasMaxLength(300);
+            builder.Property(entity => entity.HaikuTemplatePassCount).HasDefaultValue(2);
             builder.Property(entity => entity.TimeZone).HasMaxLength(100);
             builder.Property(entity => entity.Locale).HasMaxLength(32);
             builder.Property(entity => entity.DataRoot).HasMaxLength(1024);

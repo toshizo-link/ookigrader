@@ -896,14 +896,15 @@ public sealed class TemplateGenerationFinalizationService
             .AsNoTracking()
             .Where(item => item.EntityType == "template_generation_unit"
                 && unitIds.Contains(item.EntityId)
-                && item.Purpose == AiTaskTypes.TemplateExtraction
+                && (item.Purpose == AiTaskTypes.TemplateExtraction || item.Purpose == TemplateGenerationUnitJobWorker.SlotRepairPurpose)
                 && item.State == "succeeded")
             .OrderBy(item => item.EntityId)
             .ThenByDescending(item => item.AttemptNumber)
             .ThenByDescending(item => item.CreatedAt)
+            .Select(item => new { item.Id, item.EntityId, item.Purpose })
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        var latestAiRequestByUnit = aiRequests
+        var latestAiRequestByUnit = aiRequests.Where(item => item.Purpose == AiTaskTypes.TemplateExtraction)
             .GroupBy(item => item.EntityId, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First().Id, StringComparer.Ordinal);
         var prepared = new List<PreparedUnit>(units.Length);
@@ -945,12 +946,15 @@ public sealed class TemplateGenerationFinalizationService
             // variants from older drafts using the same comparison as grading.
             draft = TemplateGenerationDraftFactory.Normalize(draft);
             ValidateCanonicalDraft(unit, draft);
+            if (draft.ExtractionRequestId is { } selectedId
+                && !aiRequests.Any(item => item.Id == selectedId && item.EntityId == unit.Id))
+                throw new InvalidCanonicalDraftException(unit);
 
             prepared.Add(new PreparedUnit(
                 unit,
                 draft,
                 unit.DerivedSource!.FileReferenceId!,
-                latestAiRequestByUnit.GetValueOrDefault(unit.Id)));
+                draft.ExtractionRequestId ?? latestAiRequestByUnit.GetValueOrDefault(unit.Id)));
         }
 
         return prepared;
@@ -991,10 +995,7 @@ public sealed class TemplateGenerationFinalizationService
             .OrderBy(page => page.PageNumber)
             .SelectMany(page => page.Questions.Select(question => (page, question)))
             .ToArray();
-        var effectiveTotalPointsMilli = questions.Aggregate(
-            0L,
-            (total, item) => checked(
-                total + EffectivePointsMilli(item.question.SuggestedPointsMilli)));
+        var correctnessOnly = TemplateGenerationProfile.UsesCorrectnessOnly(unit.GenerationProfileJson);
         var template = new TestTemplateEntity
         {
             Id = templateId,
@@ -1016,7 +1017,9 @@ public sealed class TemplateGenerationFinalizationService
             TestTemplateId = templateId,
             VersionNumber = 1,
             State = "draft",
-            TargetTotalPointsMilli = effectiveTotalPointsMilli,
+            TargetTotalPointsMilli = correctnessOnly
+                ? null
+                : questions.Sum(item => EffectivePointsMilli(item.question.SuggestedPointsMilli)),
             DefaultPointsMilli = DefaultGeneratedQuestionPointsMilli,
             DefaultAllowNonKanji = false,
             PipelineVersion = TemplateGenerationUnitJobWorker.PipelineVersion,
@@ -1105,14 +1108,16 @@ public sealed class TemplateGenerationFinalizationService
                 QuestionText = proposal.QuestionText,
                 QuestionType = proposal.QuestionType,
                 GradingMode = GradingModeFor(proposal.QuestionType),
-                MaxPointsMilli = EffectivePointsMilli(
-                    proposal.SuggestedPointsMilli),
-                PointIncrementMilli =
-                    QuestionGradingDefaultPolicy.PointIncrementMilliFor(
+                MaxPointsMilli = correctnessOnly
+                    ? DefaultGeneratedQuestionPointsMilli
+                    : EffectivePointsMilli(proposal.SuggestedPointsMilli),
+                PointIncrementMilli = correctnessOnly
+                    ? DefaultGeneratedQuestionPointsMilli
+                    : QuestionGradingDefaultPolicy.PointIncrementMilliFor(
                         EffectivePointsMilli(proposal.SuggestedPointsMilli)),
                 AllowNonKanji = proposal.AllowNonKanjiSuggestion,
                 RequiresCompleteAnswer =
-                    proposal.RequiresCompleteAnswerSuggestion,
+                    correctnessOnly || proposal.RequiresCompleteAnswerSuggestion,
                 AnswerOrderInsensitive =
                     proposal.AnswerOrderInsensitiveSuggestion,
                 RubricText = null,
@@ -1415,7 +1420,9 @@ public sealed class TemplateGenerationFinalizationService
                         || string.IsNullOrWhiteSpace(question.DisplayLabel)
                         || string.IsNullOrWhiteSpace(question.QuestionText)
                         || !SupportedQuestionTypes.Contains(question.QuestionType)
-                        || question.AnswerSlotCount <= 0
+                        || question.AnswerSlotCount < 0
+                        || (question.AnswerSlotCount == 0 && question.ReviewIssues?.Any(issue =>
+                            issue is { Code: "question.answer_slots_not_separated", Blocking: true }) != true)
                         || question.AnswerSlotOrdinal <= 0
                         || question.SuggestedPointsMilli < 0
                         || !IsConfidence(question.Confidence)

@@ -143,6 +143,8 @@ public sealed record DerivedPdfResult(
         PdfPageRangeDerivationPolicy.CurrentVersion)
 {
     public IReadOnlyList<BookSpreadDetail> BookSpreadDetails { get; init; } = [];
+    public IReadOnlyDictionary<int, string>? SourcePageTexts { get; init; }
+    public IReadOnlyList<ImageArtifact> ReviewPageImages { get; init; } = [];
 }
 
 public sealed record BookSpreadDetail(int OriginalPageNumber, string Side, ImageArtifact Image);
@@ -171,6 +173,17 @@ public interface IPdfPageRangeExtractor
         int maximumProviderMediaBytes,
         CancellationToken cancellationToken = default) =>
         ExtractAsync(source, sourceName, firstPage, lastPage, rotations, cancellationToken);
+
+    Task<DerivedPdfResult> ExtractWithReviewPagesAsync(
+        Stream source,
+        string sourceName,
+        int firstPage,
+        int lastPage,
+        IReadOnlyDictionary<int, int> rotations,
+        int maximumProviderMediaBytes,
+        CancellationToken cancellationToken = default) =>
+        ExtractForProviderAsync(source, sourceName, firstPage, lastPage, rotations,
+            maximumProviderMediaBytes, cancellationToken);
 }
 
 public sealed record PageAlignmentResult(

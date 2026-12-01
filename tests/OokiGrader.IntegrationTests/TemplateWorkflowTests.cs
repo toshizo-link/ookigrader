@@ -2487,18 +2487,35 @@ public sealed class TemplateWorkflowTests
             publishResponse.StatusCode);
     }
 
-    [Fact]
-    public async Task GeneratedUnitPaperCanPublishMixedProvidedAndAiAnswers()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GeneratedUnitPaperCanPublishMixedProvidedAndAiAnswers(bool correctnessOnly)
     {
         await using var application = await TemplateTestApplication.CreateAsync();
         var seeded = await SeedGeneratedPublicationVersionAsync(
-            application,
-            TestType.Hop);
+            application, TestType.Hop, correctnessOnly);
 
-        var current = await application.SendAsync(
-            HttpMethod.Get,
-            $"/api/v1/templates/{seeded.TemplateId}/versions/{seeded.VersionId}",
-            "teacher");
+        var versionUrl = $"/api/v1/templates/{seeded.TemplateId}/versions/{seeded.VersionId}";
+        var current = await application.SendAsync(HttpMethod.Get, versionUrl, "teacher");
+        var version = await ReadJsonAsync(current);
+        Assert.Equal(correctnessOnly, version.GetProperty("correctnessOnly").GetBoolean());
+        if (correctnessOnly)
+        {
+            // A stale or custom editor must not re-enable fractional credit on a binary test.
+            var question = version.GetProperty("questions")[0];
+            var revision = question.GetProperty("revision").GetInt64();
+            var saved = await application.SendAsync(HttpMethod.Patch,
+                $"{versionUrl}/questions/{RequiredString(question, "id")}", "teacher",
+                new { maxPointsMilli = 2_000, pointIncrementMilli = 500, requiresCompleteAnswer = false },
+                $"\"rev-{revision}\"");
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            var response = await ReadJsonAsync(saved);
+            Assert.Equal(1_000, response.GetProperty("maxPointsMilli").GetInt64());
+            Assert.Equal(1_000, response.GetProperty("pointIncrementMilli").GetInt64());
+            Assert.True(response.GetProperty("requiresCompleteAnswer").GetBoolean());
+            current = await application.SendAsync(HttpMethod.Get, versionUrl, "teacher");
+        }
         var verifiedResponse = await application.SendAsync(
             HttpMethod.Post,
             $"/api/v1/templates/{seeded.TemplateId}/versions/" +
@@ -2546,6 +2563,7 @@ public sealed class TemplateWorkflowTests
         Assert.Equal(HttpStatusCode.OK, publishedResponse.StatusCode);
         var published = await ReadJsonAsync(publishedResponse);
         Assert.Equal("published", RequiredString(published, "state"));
+        Assert.Equal(correctnessOnly, published.GetProperty("correctnessOnly").GetBoolean());
     }
 
     [Fact]
@@ -2972,9 +2990,13 @@ public sealed class TemplateWorkflowTests
                 .Include(item => item.Questions)
                 .SingleAsync(item => item.Id == versionId);
             version.AiGenerationProvenanceId = "ai-request-missing-slot";
-            version.Questions.Single().TeacherNote =
-                "[AI確認] [template.answer_slot_inventory_mismatch] " +
-                "検出した解答欄は2個ですが、個別問題は1件です。";
+            version.TargetTotalPointsMilli = 2_000;
+            version.Questions.Single().TeacherNote = string.Join('\n',
+                "先生のメモ",
+                "[AI確認] [template.answer_slot_inventory_mismatch] ページ1の解答欄を確認してください。",
+                "[AI確認] [question.answer_slot_inventory_mismatch] ページ1の解答欄を確認してください。",
+                "[AI確認] [template.answer_slot_inventory_mismatch] ページ2の解答欄を確認してください。",
+                "[AI確認] [answer.supplied_answer_missing] 解答を確認してください。");
             await db.SaveChangesAsync();
         });
 
@@ -2986,11 +3008,41 @@ public sealed class TemplateWorkflowTests
         Assert.Equal(HttpStatusCode.OK, validationResponse.StatusCode);
         var validation = await ReadJsonAsync(validationResponse);
         Assert.False(validation.GetProperty("valid").GetBoolean());
-        var issue = Assert.Single(
-            validation.GetProperty("issues").EnumerateArray(),
-            item => RequiredString(item, "code") ==
-                "template.answer_slot_inventory_mismatch");
-        Assert.True(issue.GetProperty("blocking").GetBoolean());
+        var inventory = validation.GetProperty("issues").EnumerateArray()
+            .Where(item => RequiredString(item, "code") == "template.answer_slot_inventory_mismatch")
+            .ToArray();
+        Assert.Equal(2, inventory.Length);
+        Assert.All(inventory, issue => Assert.True(issue.GetProperty("blocking").GetBoolean()));
+        var path = $"/api/v1/templates/{templateId}/versions/{versionId}:confirmExtractionFinding";
+        var revision = validation.GetProperty("revision").GetInt64();
+        var message = "ページ1の解答欄を確認してください。";
+        var stale = await application.SendAsync(HttpMethod.Post, path, "teacher",
+            new { code = "template.answer_slot_inventory_mismatch", message, revision = revision + 1 });
+        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        var unrelated = await application.SendAsync(HttpMethod.Post, path, "teacher",
+            new { code = "answer.supplied_answer_missing", message = "解答を確認してください。", revision });
+        Assert.Equal(HttpStatusCode.Conflict, unrelated.StatusCode);
+        var confirmed = await application.SendAsync(HttpMethod.Post, path, "teacher",
+            new { code = "template.answer_slot_inventory_mismatch", message, revision });
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        var result = await ReadJsonAsync(confirmed);
+        var remaining = result.GetProperty("issues").EnumerateArray().ToArray();
+        Assert.DoesNotContain(remaining, item => RequiredString(item, "message") == message);
+        Assert.Contains(remaining, item => RequiredString(item, "message").StartsWith("ページ2", StringComparison.Ordinal));
+        Assert.Contains(remaining, item => RequiredString(item, "code") == "answer.supplied_answer_missing");
+        var total = Assert.Single(remaining, item => RequiredString(item, "code") == "template.target_total_mismatch");
+        var fixTarget = await application.SendAsync(HttpMethod.Post, path, "teacher",
+            new { code = "template.target_total_mismatch", message = RequiredString(total, "message"), revision = result.GetProperty("revision").GetInt64() });
+        Assert.Equal(HttpStatusCode.OK, fixTarget.StatusCode);
+        var finalResult = await ReadJsonAsync(fixTarget);
+        Assert.DoesNotContain(finalResult.GetProperty("issues").EnumerateArray(),
+            item => RequiredString(item, "code") == "template.target_total_mismatch");
+        await application.WithDatabaseAsync(async db =>
+        {
+            var version = await db.TemplateVersions.Include(item => item.Questions).SingleAsync(item => item.Id == versionId);
+            Assert.Equal(1_000L, version.TargetTotalPointsMilli);
+            Assert.Contains("先生のメモ", version.Questions.Single().TeacherNote);
+        });
     }
 
     private static object TemplateRequest(long defaultPointsMilli = 1_000) =>
@@ -3086,7 +3138,8 @@ public sealed class TemplateWorkflowTests
     private static async Task<SeededGeneratedPublicationVersion>
         SeedGeneratedPublicationVersionAsync(
             TemplateTestApplication application,
-            TestType testType)
+            TestType testType,
+            bool correctnessOnly = false)
     {
         var (templateId, versionId) = await CreateTemplateAndVersionAsync(
             application,
@@ -3129,7 +3182,7 @@ public sealed class TemplateWorkflowTests
             TemplateGenerationProfile.CurrentSplitPolicyVersion,
             TemplateGenerationProfile.CurrentNamingPolicyVersion,
             "template-extract-v2.1.0",
-            "template_extract_v6");
+            "template_extract_v6", CorrectnessOnly: correctnessOnly);
         var profileJson = JsonSerializer.Serialize(profile, WebJsonOptions);
         const string draftJson = "{\"schemaVersion\":\"template_extract_v6\"}";
         var draftHash = Convert.ToHexString(

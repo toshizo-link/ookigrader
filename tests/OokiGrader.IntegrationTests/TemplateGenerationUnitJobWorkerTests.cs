@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +22,7 @@ using OokiGrader.Preprocessing;
 
 namespace OokiGrader.IntegrationTests;
 
-public sealed class TemplateGenerationUnitJobWorkerTests
+public sealed partial class TemplateGenerationUnitJobWorkerTests
 {
     [Fact]
     public async Task DenseFillBlankTemplateCommitsOneValidatedExtraction()
@@ -35,6 +36,124 @@ public sealed class TemplateGenerationUnitJobWorkerTests
         Assert.Equal(TemplateGenerationUnitStatus.Extracted, unit.Status);
         Assert.Equal(1, (await db.AiRequests.SingleAsync()).AttemptNumber);
         Assert.Equal("settled", (await db.AiBudgetReservations.SingleAsync()).State);
+    }
+
+    [Fact]
+    public async Task AnOversizedAnswerReviewSurfacesInFinalCheckWithoutAnotherPaidAttempt()
+    {
+        await using var fixture = await WorkerFixture.CreateAsync(haikuFillBlank: true, ProviderAction.OversizedAnswers);
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        Assert.Single(fixture.Provider.Requests);
+        await using var db = await fixture.CreateDbContextAsync();
+        var unit = await db.TemplateGenerationUnits.SingleAsync();
+        Assert.Equal(TemplateGenerationUnitStatus.Extracted, unit.Status);
+        Assert.Equal(1, await db.AiBudgetReservations.CountAsync());
+        using var warnings = JsonDocument.Parse(unit.WarningsJson);
+        var skipped = Assert.Single(warnings.RootElement.EnumerateArray(),
+            row => row.GetProperty("code").GetString() == HaikuTemplateAnswerReview.InputTooLargeIssueCode);
+        Assert.Contains("原本と照合", skipped.GetProperty("message").GetString());
+        Assert.NotEqual("blocking", skipped.GetProperty("severity").GetString());
+    }
+
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData(1, 1)]
+    [InlineData(3, 3)]
+    public async Task HaikuRunsConfiguredNumberOfPassesOnProposedAnswers(int? configured, int expected)
+    {
+        var actions = expected switch
+        {
+            1 => new[] { ProviderAction.Embedded },
+            2 => [ProviderAction.Embedded, ProviderAction.ReviewCorrect],
+            _ => [ProviderAction.Embedded, ProviderAction.ReviewEmpty, ProviderAction.ReviewCorrect],
+        };
+        await using var fixture = await WorkerFixture.CreateAsync(true, actions);
+        if (configured is { } count) await fixture.SetHaikuPassCountAsync(count);
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        await using var db = await fixture.CreateDbContextAsync();
+        var unit = await db.TemplateGenerationUnits.SingleAsync();
+        Assert.Equal(TemplateGenerationUnitStatus.Extracted, unit.Status);
+        Assert.Equal(expected, fixture.Provider.Requests.Count);
+        Assert.All(fixture.Provider.Requests.Skip(1), request =>
+        {
+            Assert.Equal("image/png", Assert.Single(request.Media).MimeType);
+            Assert.Equal("MEDIUM", request.ThinkingLevel);
+        });
+        Assert.Equal(expected, await db.AiRequests.CountAsync(item => item.State == "succeeded"));
+        Assert.Equal(expected, await db.AiBudgetReservations.CountAsync(item => item.State == "settled"));
+        using var draft = JsonDocument.Parse(unit.ExtractionDraftJson!);
+        var first = draft.RootElement.GetProperty("pages")[0].GetProperty("questions")[0];
+        Assert.Equal(expected == 1 ? "2" : "3", first.GetProperty("expectedAnswer").GetString());
+        Assert.Equal("ai_proposed", first.GetProperty("answerProvenance").GetString());
+    }
+
+    [Fact]
+    public async Task HaikuDoesNotRequestAReviewForPrintedKeys()
+    {
+        await using var fixture = await WorkerFixture.CreateAsync(true, ProviderAction.Printed);
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        await using var db = await fixture.CreateDbContextAsync();
+        Assert.Equal(TemplateGenerationUnitStatus.Extracted, (await db.TemplateGenerationUnits.SingleAsync()).Status);
+        Assert.Single(fixture.Provider.Requests);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task HaikuFillBlankRecoversAcceptedExtractionWithoutRedispatch(bool preUpgradePrompt, bool oldRowSchema)
+    {
+        await using var fixture = await WorkerFixture.CreateAsync(haikuFillBlank: true, ProviderAction.Embedded);
+        await fixture.SetHaikuPassCountAsync(1);
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        var sent = Assert.Single(fixture.Provider.Requests);
+        Assert.Contains("Use shared_passages", sent.UserInstruction);
+        await using var db = await fixture.CreateDbContextAsync();
+        var first = await db.AiRequests.SingleAsync();
+        var unit = await db.TemplateGenerationUnits.Include(item => item.Batch).SingleAsync();
+        var job = await db.BackgroundJobs.SingleAsync();
+        Assert.Null(first.ErrorCode);
+        Assert.Equal(TemplateGenerationUnitStatus.Extracted, unit.Status);
+        using var originalDraft = JsonDocument.Parse(unit.ExtractionDraftJson!);
+        var originalText = originalDraft.RootElement.GetProperty("pages")[0].GetProperty("questions")[0].GetProperty("questionText").GetString();
+        Assert.Equal("計算：［　］、（　）、（　）。", originalText);
+        var wire = JsonNode.Parse(first.ValidatedResponseJson!)!.AsObject();
+        var firstPage = wire["pages"]![0]!.AsObject();
+        Assert.True(firstPage.ContainsKey("shared_passages"));
+        if (preUpgradePrompt)
+        {
+            if (oldRowSchema) firstPage.Remove("shared_passages");
+            first.ValidatedResponseJson = wire.ToJsonString();
+            first.AcceptedResponseHash = Sha256(Encoding.UTF8.GetBytes(first.ValidatedResponseJson));
+            var profile = await db.AiTaskProfiles.SingleAsync();
+            var contentHash = await fixture.GetLegacyFirstPassHashAsync(
+                first.RequestKey, modelId: oldRowSchema ? null : "anthropic/claude-haiku-5.5");
+            first.InputManifestHash = Sha256(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+            {
+                contentHash, connectionId = profile.AiConnectionId, credentialRevision = profile.ConnectionRevision,
+                taskProfileId = profile.Id, taskProfileRevision = first.TaskProfileRevision, profile.MaxOutputTokens,
+                mediaResolution = sent.MediaResolution, thinkingLevel = sent.ThinkingLevel,
+            }, WorkerJsonOptions)));
+        }
+
+        unit.ExtractionDraftJson = null;
+        unit.ExtractionDraftHash = null;
+        unit.Status = TemplateGenerationUnitStatus.Failed;
+        unit.Batch.Status = TemplateGenerationBatchStatus.Failed;
+        unit.Batch.CompletedUnitCount = 0;
+        unit.Batch.FailedUnitCount = 1;
+        job.State = "failed";
+        job.AttemptCount = job.MaxAttempts;
+        await db.SaveChangesAsync();
+        await fixture.RetryFailedAsync("resume-saved-extraction");
+
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        var recovered = await db.TemplateGenerationUnits.AsNoTracking().SingleAsync();
+        Assert.Equal(TemplateGenerationUnitStatus.Extracted, recovered.Status);
+        using var recoveredDraft = JsonDocument.Parse(recovered.ExtractionDraftJson!);
+        Assert.Equal(oldRowSchema ? "1 + 1 は［　］です。" : originalText,
+            recoveredDraft.RootElement.GetProperty("pages")[0].GetProperty("questions")[0].GetProperty("questionText").GetString());
+        Assert.Single(fixture.Provider.Requests);
     }
 
     [Fact]
@@ -444,6 +563,9 @@ public sealed class TemplateGenerationUnitJobWorkerTests
 
     private enum ProviderAction
     {
+        InventoryMismatch,
+        FiftyQuestions,
+        SeventyTwoQuestions,
         Extract,
         Rotate,
         RotatedExtraction,
@@ -451,6 +573,11 @@ public sealed class TemplateGenerationUnitJobWorkerTests
         Fail,
         BadRemoval,
         Embedded,
+        Printed,
+        ReviewCorrect,
+        OversizedAnswers,
+        ReviewEmpty,
+        ReviewInvalid,
     }
 
     private static int CountRequestsForRun(
@@ -500,8 +627,10 @@ public sealed class TemplateGenerationUnitJobWorkerTests
         public RecordingPageRangeExtractor PageExtractor { get; }
         public string StaffId { get; private set; } = string.Empty;
 
-        public static async Task<WorkerFixture> CreateAsync(
-            params ProviderAction[] actions)
+        public static Task<WorkerFixture> CreateAsync(params ProviderAction[] actions) =>
+            CreateAsync(haikuFillBlank: false, actions);
+
+        public static async Task<WorkerFixture> CreateAsync(bool haikuFillBlank, params ProviderAction[] actions)
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
@@ -509,7 +638,7 @@ public sealed class TemplateGenerationUnitJobWorkerTests
             var timeProvider = new FixedTimeProvider(now);
             var contentStore = new MemoryContentStore();
             var pageExtractor = new RecordingPageRangeExtractor();
-            var provider = new RecordingProvider(actions);
+            var provider = new RecordingProvider(actions, haikuFillBlank ? AiProviders.OpenRouter : AiProviders.GeminiDirect);
             var secretStore = new InMemoryAiSecretStore();
             var ids = new UlidGenerator(timeProvider);
             var promptCatalog = new ApprovedPromptBundleCatalog();
@@ -571,6 +700,19 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                 .GetRequiredService<IDbContextFactory<OokiGraderDbContext>>()
                 .CreateDbContextAsync();
 
+        public async Task SetHaikuPassCountAsync(int count)
+        {
+            await using var db = await CreateDbContextAsync();
+            var site = await db.SiteSettings.FindAsync("site");
+            if (site is null)
+            {
+                site = new SiteSettingsEntity { SchoolName = "Test" };
+                db.SiteSettings.Add(site);
+            }
+            site.HaikuTemplatePassCount = count;
+            await db.SaveChangesAsync();
+        }
+
         public async Task<TemplateGenerationBatchSnapshot> RetryFailedAsync(
             string operationId)
         {
@@ -604,7 +746,8 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                 CancellationToken.None);
         }
 
-        public async Task<string> GetLegacyFirstPassHashAsync(string requestKey, bool releasedOrientation = false)
+        public async Task<string> GetLegacyFirstPassHashAsync(
+            string requestKey, bool releasedOrientation = false, string? modelId = null)
         {
             await using var db = await CreateDbContextAsync();
             var unit = await db.TemplateGenerationUnits.SingleAsync();
@@ -623,11 +766,9 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                     WorkerJsonOptions)
                 ?? throw new InvalidOperationException(
                     "The seeded unit generation profile is missing.");
-            var instruction = TemplateExtractionInstructionBuilder.Build(
-                requestKey,
-                unit.Id,
-                profile,
-                rotationsWereApplied: false, legacyOrientationContract: releasedOrientation);
+            var instruction = releasedOrientation
+                ? TemplateExtractionInstructionBuilder.Build(requestKey, unit.Id, profile, false, legacyOrientationContract: true)
+                : TemplateExtractionInstructionBuilder.BuildBeforeBlankAnswerProposals(requestKey, unit.Id, profile, false, modelId);
             var derivedBytes = Encoding.UTF8.GetBytes(
                 $"derived:{profile.FirstPage}-{profile.LastPage}:");
             var derivedSha256 = Sha256(derivedBytes);
@@ -798,6 +939,8 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                 1,
                 "fixture-provider-key".AsMemory());
             var bundle = promptCatalog.GetRequired(AiTaskTypes.TemplateExtraction);
+            var haikuFillBlank = Provider.Provider == AiProviders.OpenRouter;
+            var modelId = haikuFillBlank ? "anthropic/claude-haiku-5.5" : "gemini-3.5-flash-lite";
             db.StaffUsers.Add(new StaffUserEntity
             {
                 Id = staffId,
@@ -858,9 +1001,9 @@ public sealed class TemplateGenerationUnitJobWorkerTests
             db.AiConnections.Add(new AiConnectionEntity
             {
                 Id = connectionId,
-                Provider = AiProviders.GeminiDirect,
-                EndpointProfile = AiProviderCatalog.GeminiEndpointProfile,
-                ModelId = "gemini-3.5-flash-lite",
+                Provider = Provider.Provider,
+                EndpointProfile = AiProviderCatalog.GetEndpointProfile(Provider.Provider),
+                ModelId = modelId,
                 SecretReference = secretReference.Value,
                 KeyFingerprint = new string('a', 64),
                 CredentialRevision = 1,
@@ -879,7 +1022,7 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                 TaskType = AiTaskTypes.TemplateExtraction,
                 AiConnectionId = connectionId,
                 ConnectionRevision = 1,
-                ModelId = "gemini-3.5-flash-lite",
+                ModelId = modelId,
                 ProcessingStrategy = "queued_standard",
                 PromptVersion = bundle.PromptVersion,
                 SchemaVersion = bundle.SchemaVersion,
@@ -912,9 +1055,9 @@ public sealed class TemplateGenerationUnitJobWorkerTests
             var created = await batchService.CreateAsync(
                 new CreateTemplateGenerationBatchCommand(
                     uploadId,
-                    TestType.Hop,
+                    haikuFillBlank ? TestType.Other : TestType.Hop,
                     "算数",
-                    AnswerStyle: null,
+                    AnswerStyle: haikuFillBlank ? AnswerStyle.FillBlank : null,
                     ExpectedSourceRowVersion: 1,
                     staffId,
                     IsAdministrator: false,
@@ -944,12 +1087,13 @@ public sealed class TemplateGenerationUnitJobWorkerTests
     {
         private readonly Queue<ProviderAction> _actions;
 
-        public RecordingProvider(IEnumerable<ProviderAction> actions)
+        public RecordingProvider(IEnumerable<ProviderAction> actions, string provider)
         {
             _actions = new Queue<ProviderAction>(actions);
+            Provider = provider;
         }
 
-        public string Provider => AiProviders.GeminiDirect;
+        public string Provider { get; }
         public List<AiProviderRequest> Requests { get; } = [];
         public AiProviderException? Failure { get; set; }
 
@@ -992,11 +1136,21 @@ public sealed class TemplateGenerationUnitJobWorkerTests
             AiProviderRequest request,
             ProviderAction action)
         {
+            if (action is ProviderAction.ReviewCorrect or ProviderAction.ReviewEmpty or ProviderAction.ReviewInvalid)
+            {
+                Assert.Equal(HaikuTemplateAnswerReview.SchemaVersion, request.SchemaVersion);
+                var corrections = action == ProviderAction.ReviewEmpty
+                    ? Array.Empty<object>()
+                    : [new { id = action == ProviderAction.ReviewCorrect ? "page-1-slot-1" : "unknown", before = "2", after = "3" }];
+                return new AiProviderResponse(connection.Provider, connection.ModelId, connection.ModelId,
+                    $"fixture-response-{request.RequestKey}", "STOP", JsonSerializer.SerializeToElement(new { corrections }),
+                    new AiUsage(100, 0, 100, 0, 200), TimeSpan.FromMilliseconds(10));
+            }
             var contractStart = request.UserInstruction.LastIndexOf(
                 "{\"schema_version\"",
                 StringComparison.Ordinal);
-            using var contract = JsonDocument.Parse(
-                request.UserInstruction[contractStart..]);
+            var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(request.UserInstruction[contractStart..]));
+            using var contract = JsonDocument.ParseValue(ref reader);
             var requestKey = contract.RootElement
                 .GetProperty("request_key")
                 .GetString()!;
@@ -1018,7 +1172,14 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                     },
                 confidence = 0.99,
             }).ToArray();
-            var questionCount = action == ProviderAction.Embedded ? 3 : 1;
+            var embedded = action is ProviderAction.Embedded or ProviderAction.Printed;
+            var questionCount = action switch
+            {
+                ProviderAction.InventoryMismatch or ProviderAction.SeventyTwoQuestions => 72,
+                ProviderAction.FiftyQuestions => 50,
+                ProviderAction.OversizedAnswers => 30,
+                _ => embedded ? 3 : 1,
+            };
             object[] pages = action == ProviderAction.Rotate
                 ? []
                 :
@@ -1027,7 +1188,7 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                     {
                         source_id = sourceId,
                         page_number = 1,
-                        detected_answer_slot_count = questionCount,
+                        detected_answer_slot_count = action == ProviderAction.InventoryMismatch ? 67 : questionCount,
                         questions = Enumerable.Range(1, questionCount)
                             .Select(index => new
                             {
@@ -1036,15 +1197,15 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                                 major_question_label = (string?)null,
                                 middle_question_label = "設問",
                                 minor_question_label = index.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                                question_text = action == ProviderAction.Embedded ? "1 + 1 は［　］です。" : "1 + 1 はいくつですか。",
+                                question_text = embedded ? "1 + 1 は［　］です。" : "1 + 1 はいくつですか。",
                                 answer_slot_ordinal = index,
-                                answer_slot_count = 1,
+                                answer_slot_count = action == ProviderAction.InventoryMismatch && index == 72 ? 0 : 1,
                                 filled_answer_removed = action != ProviderAction.BadRemoval,
-                                is_embedded_fill_blank = action == ProviderAction.Embedded,
+                                is_embedded_fill_blank = embedded,
                                 question_type = "numeric",
-                                expected_answer = "2",
-                                answer_provenance = "ai_proposed",
-                                answer_source = (object?)null,
+                                expected_answer = action == ProviderAction.OversizedAnswers ? new string('x', 3_600) : "2",
+                                answer_provenance = action == ProviderAction.Printed ? "provided_model_answer" : "ai_proposed",
+                                answer_source = action == ProviderAction.Printed ? new { source_id = sourceId, page_number = 1 } : null,
                                 accepted_variants = Array.Empty<string>(),
                                 suggested_points_milli = 1_000,
                                 allow_non_kanji_suggestion = false,
@@ -1073,8 +1234,19 @@ public sealed class TemplateGenerationUnitJobWorkerTests
                     },
                 pages,
             });
+            if (request.ResponseJsonSchema.GetProperty("properties").GetProperty("pages").GetProperty("items")
+                .GetProperty("properties").TryGetProperty("shared_passages", out _))
+            {
+                var wire = JsonNode.Parse(root.GetRawText())!.AsObject();
+                foreach (var page in wire["pages"]!.AsArray())
+                {
+                    page!["shared_passages"] = action == ProviderAction.OversizedAnswers ? new JsonArray()
+                        : JsonSerializer.SerializeToNode(new[] { new { text = "計算：{{1}}、{{2}}、{{3}}。" } });
+                }
+                root = JsonSerializer.SerializeToElement(wire);
+            }
             return new AiProviderResponse(
-                AiProviders.GeminiDirect,
+                connection.Provider,
                 connection.ModelId,
                 connection.ModelId,
                 $"fixture-response-{requestKey}",
@@ -1089,6 +1261,20 @@ public sealed class TemplateGenerationUnitJobWorkerTests
     {
         private static readonly string[] Sides = ["left", "right"];
         public List<IReadOnlyDictionary<int, int>> Calls { get; } = [];
+
+        public async Task<DerivedPdfResult> ExtractWithReviewPagesAsync(
+            Stream source, string sourceName, int firstPage, int lastPage, IReadOnlyDictionary<int, int> rotations,
+            int maximumProviderMediaBytes, CancellationToken cancellationToken = default)
+        {
+            var result = await ExtractForProviderAsync(source, sourceName, firstPage, lastPage,
+                rotations, maximumProviderMediaBytes, cancellationToken);
+            var pages = Enumerable.Range(firstPage, result.PageCount).Select(number =>
+            {
+                var bytes = Encoding.UTF8.GetBytes($"review page {number}");
+                return new ImageArtifact("image/png", "png", 20, 30, bytes, Sha256(bytes));
+            }).ToArray();
+            return result with { ReviewPageImages = pages };
+        }
         public bool SupplyBookSpread { get; set; }
 
         public Task<DerivedPdfResult> ExtractAsync(

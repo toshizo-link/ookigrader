@@ -43,7 +43,8 @@ public sealed record CreateTemplateGenerationBatchCommand(
     string StaffUserId,
     bool IsAdministrator,
     string OperationId,
-    string CorrelationId);
+    string CorrelationId,
+    bool CorrectnessOnly = false);
 
 public sealed record GenerateTemplateGenerationBatchCommand(
     string BatchId,
@@ -335,7 +336,8 @@ public sealed class TemplateGenerationBatchService
             command.TestType,
             command.Subject,
             command.AnswerStyle,
-            promptSystem);
+            promptSystem,
+            command.CorrectnessOnly);
         var batch = new TemplateGenerationBatchEntity
         {
             Id = batchId,
@@ -386,7 +388,8 @@ public sealed class TemplateGenerationBatchService
                 TemplateGenerationProfile.CurrentSplitPolicyVersion,
                 TemplateGenerationProfile.CurrentNamingPolicyVersion,
                 ExtractionPromptVersion,
-                ExtractionSchemaVersion);
+                ExtractionSchemaVersion,
+                command.CorrectnessOnly);
             var resolvedFilenameGrade = filenameGrade.IsUnambiguous
                 ? filenameGrade.Grade
                 : GradeLevel.Unknown;
@@ -963,7 +966,8 @@ public sealed class TemplateGenerationBatchService
         TestType testType,
         string subject,
         AnswerStyle? answerStyle,
-        TemplatePromptSystem promptSystem)
+        TemplatePromptSystem promptSystem,
+        bool correctnessOnly)
     {
         var canonical = JsonSerializer.Serialize(
             new
@@ -976,6 +980,7 @@ public sealed class TemplateGenerationBatchService
                 subject,
                 answerStyle,
                 promptSystem,
+                correctnessOnly = correctnessOnly ? true : (bool?)null,
                 splitPolicyVersion =
                     TemplateGenerationProfile.CurrentSplitPolicyVersion,
             },

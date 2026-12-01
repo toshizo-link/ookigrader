@@ -7,7 +7,8 @@ internal sealed record CanonicalTemplateGenerationDraft(
     CanonicalTemplateGenerationMetadata Metadata,
     IReadOnlyList<CanonicalTemplateGenerationPage> Pages,
     IReadOnlyList<TemplateExtractionReviewIssue> ReviewIssues,
-    long TotalPointsMilli);
+    long TotalPointsMilli,
+    string? ExtractionRequestId = null);
 
 internal sealed record CanonicalTemplateGenerationMetadata(
     string? PrintedTestName,

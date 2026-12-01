@@ -8,8 +8,6 @@ namespace OokiGrader.Host.Api;
 
 internal static class CapabilitiesEndpoints
 {
-    private const string SelectedModel = AiProviderRuntime.GeminiModel;
-
     public static IEndpointRouteBuilder MapCapabilitiesEndpoints(
         this IEndpointRouteBuilder endpoints)
     {
@@ -64,11 +62,14 @@ internal static class CapabilitiesEndpoints
             "Features:Ai.OpenRouter",
             false);
         var standardAiEnabled = geminiDirectEnabled || openRouterEnabled;
+        var activeProfile = profiles.FirstOrDefault(profile => profile.TaskType == AiTaskTypes.InitialGrading)
+            ?? profiles.FirstOrDefault(profile => profile.TaskType == AiTaskTypes.TemplateExtraction);
+        var provider = activeProfile?.Provider ?? (openRouterEnabled ? AiProviders.OpenRouter : AiProviders.GeminiDirect);
         return new RuntimeCapabilities(
             new RuntimeReportCapabilities(reportsEnabled),
             new RuntimeAiCapabilities(
-                Provider: AiProviders.GeminiDirect,
-                ModelId: SelectedModel,
+                Provider: provider,
+                ModelId: activeProfile?.ProfileModelId ?? AiProviderRuntime.DefaultModel(provider),
                 TemplateGeneration: new RuntimeFeatureCapability(
                     templateEnabled && standardAiEnabled,
                     templateEnabled

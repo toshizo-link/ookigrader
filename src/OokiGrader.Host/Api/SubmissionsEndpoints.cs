@@ -1015,6 +1015,7 @@ public static partial class SubmissionsEndpoints
             submission.CreatedAt,
             submission.UpdatedAt,
             totalEarnedPointsMilli = currentRun?.EarnedPointsMilli,
+            submission.TestSession.TemplateVersion.CorrectnessOnly,
             totalPossiblePointsMilli = currentRun?.PossiblePointsMilli,
             finalizationChecks = new[]
             {
@@ -2082,6 +2083,7 @@ public static partial class SubmissionsEndpoints
             submission.UploadCompletedAt,
             uploadedAt = submission.UploadCompletedAt,
             earnedPointsMilli = currentRun?.EarnedPointsMilli,
+            submission.TestSession.TemplateVersion.CorrectnessOnly,
             possiblePointsMilli = currentRun?.PossiblePointsMilli,
             totalEarnedPointsMilli = currentRun?.EarnedPointsMilli,
             totalPossiblePointsMilli = currentRun?.PossiblePointsMilli,

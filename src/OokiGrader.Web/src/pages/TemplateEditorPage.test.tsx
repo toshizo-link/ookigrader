@@ -319,6 +319,13 @@ describe("question grading rules", () => {
     });
   });
 
+  it("hides the point and partial-credit fields on correctness-only tests", () => {
+    render(<QuestionProperties question={generatedQuestion()} correctnessOnly readOnly={false} onChange={vi.fn()} />);
+    expect(screen.queryByLabelText("配点")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("部分点の単位")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("問題文", { exact: false })).toBeInTheDocument();
+  });
+
   it("selects AI rubric grading when a question is changed to descriptive", () => {
     const onChange = vi.fn();
 

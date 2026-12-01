@@ -4366,22 +4366,20 @@ td > small {
   justify-content: space-between;
   gap: 20px;
   overflow-y: auto;
-  border-bottom: 1px solid #e0c897;
-  background: #fff8e8;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
   padding: 12px 18px;
-  color: #76511b;
-  font-size: 0.75rem;
+  color: var(--color-ink);
+  font-size: 0.8125rem;
 }
 
-.editor-validation > div {
-  display: flex;
-  gap: 10px;
+.editor-validation summary {
+  cursor: pointer;
 }
 
 .editor-validation ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
+  display: grid;
+  gap: 6px;
   margin: 4px 0 0;
   padding-left: 18px;
 }
@@ -4390,9 +4388,20 @@ td > small {
   border: 0;
   background: transparent;
   padding: 0;
-  color: #76511b;
-  font-size: 0.7rem;
+  color: var(--color-brand-700);
+  font: inherit;
   text-decoration: underline;
+}
+
+.editor-validation li > button:not(:first-child) {
+  margin-inline-start: 8px;
+}
+
+.editor-validation__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-block: 4px;
 }
 
 .editor-workspace {

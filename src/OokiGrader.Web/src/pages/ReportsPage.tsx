@@ -115,6 +115,7 @@ interface PassFailMatrix {
     studentId: string;
     testSessionId: string;
     earnedPointsMilli: number;
+    correctnessOnly?: boolean;
     possiblePointsMilli: number;
     percentageBasisPoints?: number | null;
     status: "pass" | "fail" | "unscored" | string;
@@ -837,8 +838,8 @@ export function ReportsPage() {
                   <th>実施日</th>
                   <th>生徒</th>
                   <th>テスト</th>
-                  <th>得点</th>
-                  <th>得点率</th>
+                  <th>得点・正解数</th>
+                  <th>割合</th>
                   <th>画像</th>
                   <th>結果PDF</th>
                   <th>
@@ -881,6 +882,7 @@ export function ReportsPage() {
                         <Score
                           compact
                           earned={formatPoints(result.totalEarnedPointsMilli)}
+                          unit={result.correctnessOnly ? "問" : "点"}
                           possible={formatPoints(result.totalPossiblePointsMilli)}
                         />
                       </td>
@@ -1223,7 +1225,7 @@ function PassFailMatrixCard({
                           {result ? (
                             <Link to={`/results/${encodeURIComponent(result.submissionId)}`}>
                               <strong>
-                                {formatPoints(result.earnedPointsMilli)} / {formatPoints(result.possiblePointsMilli)}
+                                {formatPoints(result.earnedPointsMilli)} / {formatPoints(result.possiblePointsMilli)}{result.correctnessOnly ? "問" : ""}
                               </strong>
                               <span>
                                 {result.status === "pass"

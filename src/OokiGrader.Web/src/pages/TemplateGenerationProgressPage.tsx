@@ -155,8 +155,8 @@ export function TemplateGenerationProgressPage() {
 
       {batch.status === "failed" ? (
         <InlineAlert
-          tone="danger"
-          title="生成できなかったテンプレートがあります"
+          tone="warning"
+          title="ひな形の読み取りを再試行できます"
           action={
             <Button
               size="small"
@@ -170,7 +170,7 @@ export function TemplateGenerationProgressPage() {
         >
           <p>{batch.lastErrorCode ? warningMessage(batch.lastErrorCode)
             : "各ページのエラーを確認して、失敗した項目を再試行してください。"}</p>
-          {batch.lastErrorCode && <small>エラーコード：{batch.lastErrorCode}</small>}
+          {batch.lastErrorCode && <details><summary>詳細</summary><small>エラーコード：{batch.lastErrorCode}</small></details>}
         </InlineAlert>
       ) : null}
 
@@ -299,6 +299,14 @@ export function TemplateGenerationProgressPage() {
               ...(unit.warnings ?? []),
               ...(unit.blockingWarnings ?? []),
             ];
+            const warningMessages = new Set<string>();
+            for (const warning of warnings) {
+              const code = typeof warning === "string" ? warning : warning.code;
+              if (batch.status === "failed" && code === batch.lastErrorCode) continue;
+              const message = (typeof warning === "string" ? undefined : warning.message)
+                || (/^[A-Z0-9_.]+$/u.test(code) ? warningMessage(code) : code);
+              warningMessages.add(message);
+            }
             return (
               <article key={unit.id} className={`template-generation-unit is-${unit.status}`}>
                 <span className="template-generation-unit__sequence">
@@ -325,16 +333,7 @@ export function TemplateGenerationProgressPage() {
                     ) ? (
                     <small>ページの向きを自動で補正しました</small>
                   ) : null}
-                  {warnings.map((warning, index) => {
-                    const code = typeof warning === "string" ? warning : warning.code;
-                    return (
-                      <small className="field__error" key={`${code}-${index}`}>
-                        {typeof warning === "string" && !warning.includes("_")
-                          ? warning
-                          : warningMessage(code)}
-                      </small>
-                    );
-                  })}
+                  {Array.from(warningMessages, message => <small key={message}>{message}</small>)}
                 </div>
                 <span className={`template-unit-status template-unit-status--${unit.status}`}>
                   {unit.status === "extracted" || unit.status === "confirmed" ? (
@@ -417,8 +416,8 @@ export function generationProgressCopy(batch: TemplateGenerationBatch) {
   }
   if (batch.status === "failed") {
     return {
-      title: "生成を完了できませんでした",
-      detail: "失敗した項目を確認して再試行してください。",
+      title: `生成済み ${batch.completedUnitCount ?? 0} / ${batch.expectedUnitCount}件`,
+      detail: "再試行には保存済みのPDFを使用します。",
     };
   }
   if (batch.status === "cancelled") {

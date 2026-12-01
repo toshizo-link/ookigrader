@@ -24,12 +24,14 @@ public sealed class TemplateExtractionResponseValidatorTests
     }
 
     [Theory]
-    [InlineData("森林のはたらきを3つ答えなさい。［　］", false)]
-    [InlineData("森林は［　］を防ぐ。", true)]
-    public void DistinguishesAFreeResponseWritingFieldFromAnEmbeddedBlank(string text, bool embedded)
+    [InlineData("semantic_short_text", "森林のはたらきを3つ答えなさい。［　］", false)]
+    [InlineData("semantic_short_text", "森林は［　］を防ぐ。", true)]
+    [InlineData("subjective", "森林のはたらきを3つ答えなさい。［　］", false)]
+    [InlineData("subjective", "森林は［　］を防ぐ。", true)]
+    public void DistinguishesAFreeResponseWritingFieldFromAnEmbeddedBlank(string questionType, string text, bool embedded)
     {
         var question = Assert.Single(Assert.Single(Validate(1,
-            CreateQuestion("slot-1", "1", 1, text, "洪水", declaredFillBlank: false, questionType: "semantic_short_text")).Pages).Questions);
+            CreateQuestion("slot-1", "1", 1, text, "洪水", declaredFillBlank: false, questionType: questionType)).Pages).Questions);
         Assert.Equal(text, question.QuestionText);
         Assert.Equal(embedded, question.IsEmbeddedFillBlank);
         Assert.Equal(embedded, question.ReviewIssues.Any(issue => issue.Code == "question.fill_blank_classification_corrected" && issue.Blocking));

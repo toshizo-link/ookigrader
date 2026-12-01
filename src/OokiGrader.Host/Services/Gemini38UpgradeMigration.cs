@@ -80,7 +80,7 @@ internal static class Gemini38UpgradeMigration
             connection.CreatedByStaffUserId,
             promptCatalog,
             now,
-            replaceOtherProviders: ready && previousUpgrade is null,
+            replaceOtherProviders: false,
             cancellationToken: cancellationToken,
             activate: ready);
         db.AuditEvents.Add(new AuditEventEntity

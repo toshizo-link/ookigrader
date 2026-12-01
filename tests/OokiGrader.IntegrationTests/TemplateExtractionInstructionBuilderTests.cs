@@ -44,6 +44,47 @@ public sealed class TemplateExtractionInstructionBuilderTests
         Assert.DoesNotContain("detect test type", built.UserInstruction,
             StringComparison.OrdinalIgnoreCase);
         Assert.Equal(64, built.Fingerprint.Length);
+        Assert.Contains("solve the printed question", built.UserInstruction);
+        Assert.Contains("answer_provenance=ai_proposed, answer_source=null", built.UserInstruction);
+        Assert.Contains("If the question itself is absent", built.UserInstruction);
+    }
+
+    [Fact]
+    public void PlacementAnswerKeyPagesAndWrittenAnswersHaveDistinctInstructions()
+    {
+        var placement = Profile(TestType.ClassPlacement, null, TemplatePromptSystem.ClassPlacement);
+        var standard = Profile(TestType.Other, AnswerStyle.Normal, TemplatePromptSystem.Standard);
+        var answerSheet = TemplateExtractionInstructionBuilder.Build("k", "unit", placement, false);
+        var written = TemplateExtractionInstructionBuilder.Build("k", "unit", standard, false);
+        Assert.Contains("detected_answer_slot_count=0", answerSheet.UserInstruction);
+        Assert.DoesNotContain("detected_answer_slot_count=0", written.UserInstruction);
+        Assert.Contains("handwriting-style print", written.UserInstruction);
+        Assert.Contains("Copy the printed question verbatim", written.UserInstruction);
+    }
+
+    [Fact]
+    public void FullWordingAppliesOnlyToCurrentHaikuFillBlankExtraction()
+    {
+        var profile = Profile(TestType.Other, AnswerStyle.FillBlank, TemplatePromptSystem.FillBlank);
+        const string haiku = "anthropic/claude-haiku-5.5";
+        var baseline = TemplateExtractionInstructionBuilder.Build("request-1", "unit-1", profile, false);
+        var tuned = TemplateExtractionInstructionBuilder.Build("request-1", "unit-1", profile, false, modelId: haiku);
+        Assert.True(tuned.UsesSharedPassages);
+        Assert.False(baseline.UsesSharedPassages);
+        Assert.Contains("each physical answer field", tuned.UserInstruction);
+        Assert.Contains("absolute 1-based answer_slot_ordinal", tuned.UserInstruction);
+        Assert.Contains("callouts and margin notes", tuned.UserInstruction);
+        Assert.Contains("keep the entire printed example bank together", tuned.UserInstruction);
+        Assert.Contains("set filled_answer_removed=true, including when it is a standalone answer box", tuned.UserInstruction);
+        Assert.DoesNotContain("Keep each question_text concise", tuned.UserInstruction);
+        Assert.NotEqual(baseline.Fingerprint, tuned.Fingerprint);
+        Assert.Equal(baseline.Fingerprint, TemplateExtractionInstructionBuilder.Build(
+            "request-1", "unit-1", profile, false, modelId: "gemini-3.8-flash").Fingerprint);
+        var standard = Profile(TestType.Other, AnswerStyle.Normal, TemplatePromptSystem.Standard);
+        Assert.Equal(TemplateExtractionInstructionBuilder.Build("request-1", "unit-1", standard, false).Fingerprint,
+            TemplateExtractionInstructionBuilder.Build("request-1", "unit-1", standard, false, modelId: haiku).Fingerprint);
+        Assert.Equal(TemplateExtractionInstructionBuilder.Build("request-1", "unit-1", profile, false, true).Fingerprint,
+            TemplateExtractionInstructionBuilder.Build("request-1", "unit-1", profile, false, true, haiku).Fingerprint);
     }
 
     [Fact]

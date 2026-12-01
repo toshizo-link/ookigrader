@@ -177,7 +177,8 @@ internal static class ResultReportSourceLoader
                 ?? submission.TestSession.ClassLabel,
             originalPdf?.Locator.Sha256,
             submission.TestSession.MaximumMistakesToPass,
-            AlwaysShowQuestionPoints: version.TestType is TestType.Hop or TestType.Step or TestType.ClassPlacement);
+            AlwaysShowQuestionPoints: version.TestType is TestType.Hop or TestType.Step or TestType.ClassPlacement,
+            CorrectnessOnly: version.CorrectnessOnly);
         return new ResultReportSource(
             document,
             submission.Id,

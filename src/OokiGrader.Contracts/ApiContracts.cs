@@ -335,7 +335,8 @@ public sealed record SiteSettingsResponse(
     long TargetBytes,
     long HardLimitBytes,
     long PhysicalReserveBytes,
-    long Revision);
+    long Revision,
+    int HaikuTemplatePassCount = 2);
 
 public sealed record ComponentHealthResponse(
     string Name,

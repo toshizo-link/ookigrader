@@ -20,12 +20,13 @@ public sealed record ResultReportDocument(
     string? StudentClassLabel = null,
     string? OriginalScanSha256 = null,
     int? MaximumMistakesToPass = null,
-    bool AlwaysShowQuestionPoints = false)
+    bool AlwaysShowQuestionPoints = false,
+    bool CorrectnessOnly = false)
 {
-    public bool ShowQuestionPoints => AlwaysShowQuestionPoints || Questions.Any(question =>
+    public bool ShowQuestionPoints => !CorrectnessOnly && (AlwaysShowQuestionPoints || Questions.Any(question =>
         question.MaximumPointsMilli != Questions[0].MaximumPointsMilli
         || question.Outcome == "partial"
-        || question.AwardedPointsMilli != (question.Outcome == "correct" ? question.MaximumPointsMilli : 0));
+        || question.AwardedPointsMilli != (question.Outcome == "correct" ? question.MaximumPointsMilli : 0)));
 }
 
 public sealed record ResultReportQuestion(

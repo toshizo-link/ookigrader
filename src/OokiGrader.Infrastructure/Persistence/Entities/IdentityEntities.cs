@@ -11,6 +11,7 @@ public sealed class SiteSettingsEntity : IRevisionedEntity, IUpdatedEntity
     public long ManagedScanWarningBytes { get; set; } = 144_955_146_240;
     public long PhysicalFreeReserveBytes { get; set; } = 5_368_709_120;
     public int ScanRetentionCalendarMonths { get; set; } = 3;
+    public int HaikuTemplatePassCount { get; set; } = 2;
     public string DataRoot { get; set; } = string.Empty;
     public string? BackupPolicyId { get; set; }
     public string? ActiveAiProfileSetId { get; set; }

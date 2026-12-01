@@ -18,6 +18,8 @@ public static partial class AiProviderCatalog
 {
     public const string GeminiDefaultModelId = "gemini-3.8-flash";
     public const string GeminiLightModelId = "gemini-3.5-flash-lite";
+    public const string OpenRouterTerraModelId = "openai/gpt-6.1-terra";
+    public const string OpenRouterHaikuModelId = "anthropic/claude-haiku-5.5";
     public const string GeminiEndpointProfile = "googleGenerativeLanguage";
     public const string OpenRouterEndpointProfile = "openRouterChatCompletions";
     public const string DeepSeekV4FlashModelId =
@@ -71,6 +73,9 @@ public static partial class AiProviderCatalog
         IsModelIdValid(provider, modelId)
         && !(provider == AiProviders.OpenRouter
             && IsDeepSeekV4FlashFamily(modelId));
+
+    public static bool SupportsInitialGradingResolution(string provider, string modelId) =>
+        provider == AiProviders.GeminiDirect || (provider == AiProviders.OpenRouter && modelId == OpenRouterTerraModelId);
 
     public static bool IsDeepSeekV4FlashFamily(string modelId) =>
         string.Equals(

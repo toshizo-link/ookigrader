@@ -399,6 +399,39 @@ public sealed class TemplateGenerationFinalizationServiceTests
         Assert.False(question.RequiresReviewAlways);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SelectedScoringModeSurvivesConfirmation(bool correctnessOnly)
+    {
+        await using var fixture = await FinalizationFixture.CreateAsync();
+        var seeded = await fixture.SeedBatchAsync(
+            TestType.Hop, 1, correctnessOnly: correctnessOnly,
+            draftFactory: (_, unitId) =>
+            {
+                var draft = CreateAiDefaultDraft(unitId, "exact_short_text");
+                var page = draft.Pages.Single();
+                return draft with
+                {
+                    TotalPointsMilli = 3_000,
+                    Pages = [page with { Questions = [page.Questions.Single() with { SuggestedPointsMilli = 3_000 }] }],
+                };
+            });
+
+        await fixture.Service.ConfirmAsync(
+            new ConfirmTemplateGenerationBatchCommand(
+                seeded.BatchId, seeded.BatchRowVersion, fixture.StaffId,
+                false, "confirm-score-mode", "confirm-score-mode"), CancellationToken.None);
+        fixture.Db.ChangeTracker.Clear();
+        var version = await fixture.Db.TemplateVersions.Include(v => v.Questions).SingleAsync();
+        var question = Assert.Single(version.Questions);
+        Assert.Equal(correctnessOnly, version.CorrectnessOnly);
+        Assert.Equal(correctnessOnly ? (long?)null : 3_000L, version.TargetTotalPointsMilli);
+        Assert.Equal(correctnessOnly ? 1_000 : 3_000, question.MaxPointsMilli);
+        Assert.Equal(1_000, question.PointIncrementMilli);
+        Assert.Equal(correctnessOnly, question.RequiresCompleteAnswer);
+    }
+
     [Fact]
     public async Task ConfirmationAcceptsPageLocalOrdinalsIndependentOfPerQuestionSlotCount()
     {
@@ -548,6 +581,23 @@ public sealed class TemplateGenerationFinalizationServiceTests
         Assert.Equal(TemplateGenerationBatchStatus.Generating, retry.Status);
         Assert.Single(retry.Units, item => item.Status == TemplateGenerationUnitStatus.Queued);
         Assert.Equal(2, retry.Units.Count(item => item.Status == TemplateGenerationUnitStatus.Extracted));
+    }
+
+    [Fact]
+    public async Task FlaggedMissingSlotCanBeOpenedForTeacherReview()
+    {
+        await using var fixture = await FinalizationFixture.CreateAsync();
+        var seeded = await fixture.SeedBatchAsync(
+            TestType.Step, unitCount: 3, draftFactory: (sequence, unitId) => sequence == 1
+                ? CreateNonPositiveSlotStepDraft(unitId, "flagged-zero")
+                : CreateMultiQuestionStepDraft(sequence, unitId));
+        var result = await fixture.Service.ConfirmAsync(new ConfirmTemplateGenerationBatchCommand(
+            seeded.BatchId, seeded.BatchRowVersion, fixture.StaffId, IsAdministrator: false,
+            OperationId: "flagged-slot", CorrelationId: "flagged-slot"), CancellationToken.None);
+        Assert.Equal(TemplateGenerationBatchStatus.Completed, result.Status);
+        var question = await fixture.Db.Questions.AsNoTracking().SingleAsync(row =>
+            row.ExtractionReviewJson != null && row.ExtractionReviewJson.Contains("question.answer_slots_not_separated"));
+        Assert.False(question.TeacherVerified);
     }
 
     [Fact]
@@ -1217,6 +1267,8 @@ public sealed class TemplateGenerationFinalizationServiceTests
         {
             "ordinal-zero" => questions[1] with { AnswerSlotOrdinal = 0 },
             "count-zero" => questions[1] with { AnswerSlotCount = 0 },
+            "flagged-zero" => questions[1] with { AnswerSlotCount = 0,
+                ReviewIssues = [new TemplateExtractionReviewIssue("question.answer_slots_not_separated", "解答欄を確認してください。", true)] },
             _ => throw new ArgumentOutOfRangeException(nameof(mutation)),
         };
         pages[0] = firstPage with { Questions = questions };
@@ -1475,7 +1527,8 @@ public sealed class TemplateGenerationFinalizationServiceTests
             bool gradesReady = true,
             bool includeExtractionArtifacts = true,
             int? sourcePageCountOverride = null,
-            Func<int, string, CanonicalTemplateGenerationDraft>? draftFactory = null)
+            Func<int, string, CanonicalTemplateGenerationDraft>? draftFactory = null,
+            bool correctnessOnly = false)
         {
             var sourcePageCount = sourcePageCountOverride
                 ?? (testType == TestType.Step
@@ -1542,7 +1595,8 @@ public sealed class TemplateGenerationFinalizationServiceTests
                     TemplateGenerationProfile.CurrentSplitPolicyVersion,
                     TemplateGenerationProfile.CurrentNamingPolicyVersion,
                     TemplateGenerationBatchService.ExtractionPromptVersion,
-                    TemplateGenerationBatchService.ExtractionSchemaVersion);
+                    TemplateGenerationBatchService.ExtractionSchemaVersion,
+                    CorrectnessOnly: correctnessOnly);
                 var unitId = _ids.NewId();
                 var profileJson = JsonSerializer.Serialize(profile, JsonOptions);
                 var draft = draftFactory?.Invoke(sequence, unitId)
