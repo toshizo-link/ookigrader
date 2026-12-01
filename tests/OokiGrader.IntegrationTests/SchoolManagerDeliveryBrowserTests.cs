@@ -11,13 +11,15 @@ namespace OokiGrader.IntegrationTests;
 
 public sealed partial class SchoolManagerAutomationTests
 {
-    public enum InboxScenario { Acknowledged, AttachmentRejected, AcknowledgementLost, StatusNotApplied }
+    public enum InboxScenario { Acknowledged, AttachmentRejected, AcknowledgementLost, StatusNotApplied, CreatedInProgress, StatusNotPersisted }
 
     [WindowsEdgeTheory]
     [InlineData(InboxScenario.Acknowledged)]
     [InlineData(InboxScenario.AttachmentRejected)]
     [InlineData(InboxScenario.AcknowledgementLost)]
     [InlineData(InboxScenario.StatusNotApplied)]
+    [InlineData(InboxScenario.CreatedInProgress)]
+    [InlineData(InboxScenario.StatusNotPersisted)]
     public async Task FinalizedResultReachesOnlyItsGuardianAndIsNeverSentTwice(InboxScenario scenario)
     {
         var inbox = new OfflineSchoolManager(scenario);
@@ -98,13 +100,27 @@ public sealed partial class SchoolManagerAutomationTests
             Assert.Equal("message_send_outcome_unknown", delivery.LastErrorCode);
             Assert.Null(delivery.SentAt);
             Assert.Null(delivery.SchoolManagerThreadId);
+            Assert.Empty(inbox.StatusUpdates);
+            Assert.Empty(inbox.StatusReads);
         }
         else
         {
             Assert.Equal("sent", delivery.State);
             Assert.Equal("501", delivery.SchoolManagerThreadId);
             Assert.NotNull(delivery.SentAt);
-            Assert.Null(delivery.LastErrorCode);
+            Assert.Equal("resolved", Assert.Single(inbox.StatusUpdates));
+            var persistedState = Assert.Single(inbox.StatusReads);
+            if (scenario == InboxScenario.StatusNotPersisted)
+            {
+                Assert.Equal("inProgress", persistedState);
+                Assert.Equal("school_manager_resolution_unconfirmed", delivery.LastErrorCode);
+                Assert.Contains("解決済", delivery.SafeErrorDetail);
+            }
+            else
+            {
+                Assert.Equal("resolved", persistedState);
+                Assert.Null(delivery.LastErrorCode);
+            }
         }
     }
 
@@ -114,7 +130,10 @@ public sealed partial class SchoolManagerAutomationTests
     {
         public ConcurrentQueue<Upload> Uploads { get; } = new();
         public ConcurrentQueue<InboxThread> Messages { get; } = new();
+        public ConcurrentQueue<string> StatusUpdates { get; } = new();
+        public ConcurrentQueue<string> StatusReads { get; } = new();
         public ConcurrentQueue<string> UnexpectedRequests { get; } = new();
+        private string? persistedState;
 
         public Task<SchoolManagerDeliveryResult> DeliverAsync(
             SchoolManagerDeliveryRequest request,
@@ -135,7 +154,7 @@ public sealed partial class SchoolManagerAutomationTests
             {
                 if (request.Method == "GET" && path is "/" or "/login" or "/home" or "/message-threads"
                     or "/message-thread-target-users" or "/message-thread-members-and-title"
-                    or "/message-thread-details/0/create")
+                    or "/message-thread-details/0/create" or "/message-thread-details/501/update")
                 {
                     using var resource = typeof(OfflineSchoolManager).Assembly.GetManifestResourceStream(
                         "OokiGrader.IntegrationTests.Fixtures.SchoolManagerDelivery.html")!;
@@ -164,12 +183,33 @@ public sealed partial class SchoolManagerAutomationTests
 
                 if (request.Method == "POST" && path == "/lms/v1.0/org/message-threads")
                 {
-                    Messages.Enqueue(JsonSerializer.Deserialize<InboxThread>(request.PostData!, JsonSerializerOptions.Web)!);
+                    var message = JsonSerializer.Deserialize<InboxThread>(request.PostData!, JsonSerializerOptions.Web)!;
+                    Messages.Enqueue(message);
+                    persistedState = scenario is InboxScenario.CreatedInProgress or InboxScenario.StatusNotPersisted
+                        ? "inProgress" : message.IssueState;
                     if (scenario == InboxScenario.AcknowledgementLost)
                         await route.AbortAsync(); // The recipient already has the message.
                     else
                         await route.FulfillAsync(new() { Json = new { id = 501 } });
                     return;
+                }
+                if (path == "/lms/v1.0/org/message-threads/501" && persistedState is not null)
+                {
+                    if (request.Method == "PUT")
+                    {
+                        using var payload = JsonDocument.Parse(request.PostData!);
+                        var state = payload.RootElement.GetProperty("issueState").GetString()!;
+                        StatusUpdates.Enqueue(state);
+                        if (scenario != InboxScenario.StatusNotPersisted) persistedState = state;
+                        await route.FulfillAsync(new() { Json = new { id = 501 } });
+                        return;
+                    }
+                    if (request.Method == "GET")
+                    {
+                        StatusReads.Enqueue(persistedState);
+                        await route.FulfillAsync(new() { Json = new { id = 501, issueState = persistedState } });
+                        return;
+                    }
                 }
             }
             UnexpectedRequests.Enqueue($"{request.Method} {path}");

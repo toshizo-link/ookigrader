@@ -44,10 +44,18 @@ public sealed class SchoolManagerBrowserContractTests
             <div class="message-input-area">
               <input type="file" class="add-attached-file-input">
               <ion-textarea placeholder="メッセージを入力"><textarea></textarea></ion-textarea>
-              <ion-button class="send-message-button" onclick="fetch('/lms/v1.0/org/message-threads',{method:'POST'}).catch(()=>{})">送信</ion-button>
+              <ion-button class="send-and-resolve-button" onclick="sendAndResolve()">送信後に解決済にする</ion-button>
             </div>
             </app-message-thread-details>
             <script>
+              async function sendAndResolve() {
+                try {
+                  const response = await fetch('/lms/v1.0/org/message-threads',{method:'POST'});
+                  const {id} = await response.json();
+                  await fetch('/lms/v1.0/org/message-threads/'+id,{method:'PUT'});
+                  history.pushState({}, '', '/message-threads');
+                } catch {}
+              }
               document.querySelector('input[type=file]').onchange = async e => {
                 const file = e.target.files[0];
                 const response = await fetch('/lms/v1.0/org/message-threads/messages/attached-files', {method:'POST', body:file});
@@ -90,6 +98,11 @@ public sealed class SchoolManagerBrowserContractTests
                         return;
                     }
 
+                    if (path == "/lms/v1.0/org/message-threads/test-thread")
+                    {
+                        await route.FulfillAsync(new() { Json = new { issueState = "resolved" } });
+                        return;
+                    }
                     if (path == "/") Interlocked.Increment(ref shellLoads);
                     if (path == "/home") Interlocked.Increment(ref logins);
                     if (path == "/message-threads")
@@ -106,6 +119,7 @@ public sealed class SchoolManagerBrowserContractTests
                             <script>setTimeout(()=>document.getElementById('form').hidden=false,300)</script>
                             """,
                         "/message-threads" when afterSend && Volatile.Read(ref logins) != 0 => compose,
+                        "/message-thread-details/test-thread/update" => "<script>fetch('/lms/v1.0/org/message-threads/test-thread')</script>",
                         _ => "<p>Loading…</p>",
                     };
                     await route.FulfillAsync(new()
@@ -122,6 +136,7 @@ public sealed class SchoolManagerBrowserContractTests
             var result = await DeliverAsync();
             Assert.False(result.DryRun);
             Assert.Equal("test-thread", result.ThreadId);
+            Assert.True(result.ResolutionConfirmed);
         }
         else
         {
@@ -251,7 +266,7 @@ public sealed class SchoolManagerBrowserContractTests
     }
 
     [EdgeFact]
-    public async Task FindsOnlyNormalSendAndNeverClicksItDuringReadinessCheck()
+    public async Task RequiresTheSendAndResolveButtonEvenWhenNormalSendIsAvailable()
     {
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { Channel = "msedge" });
@@ -259,15 +274,15 @@ public sealed class SchoolManagerBrowserContractTests
         await page.RouteAsync("**/*", route => route.AbortAsync());
         await page.SetContentAsync("""
             <ion-button role="button" class="send-message-button" onclick="document.body.dataset.sent='true'">➤</ion-button>
-            <ion-button role="button" class="send-and-resolve-button">送信後に解決済にする</ion-button>
+            <ion-button role="button" class="send-and-resolve-button" onclick="document.body.dataset.sent='true'">送信後に解決済にする</ion-button>
             """);
         var compose = page.Locator("body");
         var send = await PlaywrightSchoolManagerClient.GetSendControlAsync(compose);
-        Assert.Equal("send-message-button", await send.GetAttributeAsync("class"));
+        Assert.Equal("send-and-resolve-button", await send.GetAttributeAsync("class"));
         Assert.Null(await page.Locator("body").GetAttributeAsync("data-sent"));
-        await page.EvaluateAsync("document.querySelector('.send-message-button').setAttribute('aria-disabled','true')");
+        await page.EvaluateAsync("document.querySelector('.send-and-resolve-button').setAttribute('aria-disabled','true')");
         await Assert.ThrowsAsync<SchoolManagerClientException>(() => PlaywrightSchoolManagerClient.GetSendControlAsync(compose));
-        await page.EvaluateAsync("document.querySelector('.send-message-button').removeAttribute('aria-disabled'); document.body.append(document.querySelector('.send-message-button').cloneNode(true))");
+        await page.EvaluateAsync("document.querySelector('.send-and-resolve-button').removeAttribute('aria-disabled'); document.body.append(document.querySelector('.send-and-resolve-button').cloneNode(true))");
         await Assert.ThrowsAsync<SchoolManagerClientException>(() => PlaywrightSchoolManagerClient.GetSendControlAsync(compose));
         Assert.Null(await page.Locator("body").GetAttributeAsync("data-sent"));
     }

@@ -404,6 +404,47 @@ public sealed partial class SchoolManagerAutomationTests
         Assert.Single(fixture.Client.Requests);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConfirmedSendKeepsThreadAndIsNeverRetriedAfterStatusCheck(bool resolved)
+    {
+        await using var fixture = await AutomationFixture.CreateAsync();
+        await fixture.ConfigureAsync(dryRun: false);
+        await fixture.SeedFinalizedResultAsync();
+        Assert.True(await fixture.ResultPlanner.ProcessNextAsync());
+        Assert.True(await fixture.PdfWorker.ProcessNextAsync());
+        Assert.True(await fixture.DeliveryProcessor.ProcessNextAsync());
+
+        using var shutdown = new CancellationTokenSource();
+        fixture.Client.ResolutionConfirmed = resolved;
+        fixture.Client.AfterSend = shutdown.Cancel;
+        Assert.True(await fixture.DeliveryProcessor.ProcessNextAsync(shutdown.Token));
+
+        Assert.False(await fixture.Worker.ProcessCycleAsync());
+        Assert.Single(fixture.Client.Requests);
+        await using var db = await fixture.CreateDbContextAsync();
+        var delivery = await db.GuardianDeliveries.AsNoTracking().SingleAsync();
+        Assert.Equal("sent", delivery.State);
+        Assert.Equal("thread-1", delivery.SchoolManagerThreadId);
+        Assert.Equal(fixture.Now, delivery.SentAt);
+        Assert.Equal(GuardianDeliverySchedule.TokyoDate(fixture.Now), delivery.SentLocalDate);
+        Assert.Equal(1, delivery.AttemptCount);
+        Assert.Equal(resolved ? null : "school_manager_resolution_unconfirmed", delivery.LastErrorCode);
+        if (resolved)
+        {
+            Assert.Null(delivery.SafeErrorDetail);
+        }
+        else
+        {
+            Assert.Contains("メッセージは送信済みです。", delivery.SafeErrorDetail);
+            Assert.Contains("「解決済」に変更", delivery.SafeErrorDetail);
+        }
+        var audit = await db.AuditEvents.SingleAsync(item =>
+            item.ObjectId == delivery.Id && item.EventType == "guardian_delivery.sent");
+        Assert.Equal(resolved ? "school_manager_confirmed" : "school_manager_resolution_unconfirmed", audit.ReasonCode);
+    }
+
     [Fact]
     public async Task UnknownPassFailSendReservesDailyLimit()
     {
@@ -1068,6 +1109,8 @@ public sealed partial class SchoolManagerAutomationTests
         public bool FailWithUnknownOutcome { get; set; }
         public bool InterruptAttempt { get; set; }
         public bool FailAtLogin { get; set; }
+        public bool ResolutionConfirmed { get; set; } = true;
+        public Action? AfterSend { get; set; }
 
         public Task<SchoolManagerDeliveryResult> DeliverAsync(
             SchoolManagerDeliveryRequest request,
@@ -1094,9 +1137,10 @@ public sealed partial class SchoolManagerAutomationTests
                     outcomeUnknown: true);
             }
 
+            AfterSend?.Invoke();
             return Task.FromResult(new SchoolManagerDeliveryResult(
                 request.DryRun,
-                request.DryRun ? null : "thread-1"));
+                request.DryRun ? null : "thread-1", ResolutionConfirmed));
         }
     }
 

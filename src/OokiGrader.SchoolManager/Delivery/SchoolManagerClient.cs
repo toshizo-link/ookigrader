@@ -16,7 +16,7 @@ public sealed record SchoolManagerDeliveryRequest(
     byte[] AttachmentBytes,
     bool DryRun);
 
-public sealed record SchoolManagerDeliveryResult(bool DryRun, string? ThreadId);
+public sealed record SchoolManagerDeliveryResult(bool DryRun, string? ThreadId, bool ResolutionConfirmed = true);
 
 public sealed class SchoolManagerClientException(
     string code,
@@ -99,8 +99,6 @@ public sealed class PlaywrightSchoolManagerClient : ISchoolManagerClient
             var compose = page.Locator(".message-input-area:visible");
             await compose.WaitForAsync(new() { Timeout = 15_000 }).ConfigureAwait(false);
             browserErrorCode = "school_manager_thread_status_failed";
-            // Set the status before creating the thread. School Manager's send-and-resolve
-            // button otherwise starts a separate status update after the message is sent.
             var status = page.Locator("app-message-thread-details .issue-state-select-container mat-select:visible");
             await status.ClickAsync(new() { Timeout = 15_000 }).ConfigureAwait(false);
             await page.GetByRole(AriaRole.Option, new() { Name = "解決済", Exact = true })
@@ -122,8 +120,12 @@ public sealed class PlaywrightSchoolManagerClient : ISchoolManagerClient
                     response => IsApiPost(response, request.BaseUri, "/org/message-threads"),
                     new PageRunAndWaitForResponseOptions { Timeout = 30_000 })
                 .ConfigureAwait(false);
-            var threadId = await ReadSentThreadIdAsync(sendResponse, cancellationToken).ConfigureAwait(false);
-            return new SchoolManagerDeliveryResult(false, threadId);
+            // The message has already been submitted. Keep its ID even if the subsequent
+            // status update is interrupted, so an operator never needs to resend the PDF.
+            var threadId = await ReadSentThreadIdAsync(sendResponse, CancellationToken.None).ConfigureAwait(false);
+            var resolved = await ConfirmSavedResolutionAsync(page, request.BaseUri, threadId, cancellationToken)
+                .ConfigureAwait(false);
+            return new SchoolManagerDeliveryResult(false, threadId, resolved);
         }
         catch (SchoolManagerClientException)
         {
@@ -155,6 +157,37 @@ public sealed class PlaywrightSchoolManagerClient : ISchoolManagerClient
         response.Request.Method == "POST"
         && IsSchoolManagerOrigin(response.Url, baseUri)
         && new Uri(response.Url).AbsolutePath.TrimEnd('/') == "/lms/v1.0" + path;
+
+    private static async Task<bool> ConfirmSavedResolutionAsync(
+        IPage page, Uri baseUri, string threadId, CancellationToken cancellationToken)
+    {
+        if (threadId is "." or ".." || threadId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.')))
+            return false;
+        try
+        {
+            // The native send-and-resolve action goes back to the inbox after saving the
+            // new thread's status. Leave the compose page open until then.
+            await page.WaitForURLAsync(url => IsSchoolManagerOrigin(url, baseUri)
+                    && new Uri(url).AbsolutePath.TrimEnd('/') == "/message-threads", new() { Timeout = 20_000 })
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            var detail = new Uri(baseUri, $"/message-thread-details/{threadId}/update");
+            var response = await page.RunAndWaitForResponseAsync(
+                    () => page.GotoAsync(detail.AbsoluteUri, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 15_000 }),
+                    reply => reply.Request.Method == "GET" && IsSchoolManagerOrigin(reply.Url, baseUri)
+                        && new Uri(reply.Url).AbsolutePath.TrimEnd('/') == $"/lms/v1.0/org/message-threads/{threadId}",
+                    new() { Timeout = 15_000 })
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (response.Status != 200) return false;
+            var saved = await response.JsonAsync<JsonElement>().WaitAsync(TimeSpan.FromSeconds(15), cancellationToken)
+                .ConfigureAwait(false);
+            return saved.ValueKind == JsonValueKind.Object && saved.TryGetProperty("issueState", out var state)
+                && state.ValueKind == JsonValueKind.String && state.GetString() == "resolved";
+        }
+        catch (Exception exception) when (exception is PlaywrightException or TimeoutException or JsonException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
 
     internal static async Task AttachPdfAsync(
         IPage page, ILocator compose, SchoolManagerDeliveryRequest request, CancellationToken cancellationToken)
@@ -241,7 +274,7 @@ public sealed class PlaywrightSchoolManagerClient : ISchoolManagerClient
 
     internal static async Task<ILocator> GetSendControlAsync(ILocator compose)
     {
-        var send = compose.Locator("ion-button.send-message-button:visible");
+        var send = compose.Locator("ion-button.send-and-resolve-button:visible");
         // Ionic may still be enabling the button after the body and attachment have rendered.
         try
         {

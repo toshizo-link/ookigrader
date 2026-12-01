@@ -84,6 +84,7 @@ if (path === "/") {
           <div class="attached-file-table"></div>
           <ion-textarea placeholder="メッセージを入力"><textarea></textarea></ion-textarea>
           <ion-button class="send-message-button" role="button" aria-disabled="true">送信</ion-button>
+          <ion-button class="send-and-resolve-button" role="button" aria-disabled="true">送信後に解決済にする</ion-button>
         </div></app-message-thread-details>
         <div role="listbox" hidden><mat-option role="option">解決済</mat-option></div>`;
     let issueState = "inProgress";
@@ -99,6 +100,7 @@ if (path === "/") {
     let upload;
     const input = screenRoot.querySelector("input");
     const send = screenRoot.querySelector("ion-button");
+    const sendAndResolve = screenRoot.querySelector(".send-and-resolve-button");
     input.onchange = () => {
         const file = input.files[0];
         const params = new URLSearchParams({ fileName: file.name, mimeType: file.type });
@@ -115,11 +117,14 @@ if (path === "/") {
             setTimeout(() => {
                 screenRoot.querySelector(".attached-file-table").append(row);
                 send.setAttribute("aria-disabled", "false");
+                sendAndResolve.setAttribute("aria-disabled", "false");
             }, 140);
             return attachment;
         });
     };
-    send.onclick = async () => {
+    send.onclick = () => sendMessage(false);
+    sendAndResolve.onclick = () => sendMessage(true);
+    async function sendMessage(resolve) {
         if (send.getAttribute("aria-disabled") === "true") return;
         const attachment = await upload;
         if (!attachment) return;
@@ -133,9 +138,27 @@ if (path === "/") {
                 attachedFiles: [{fileName: input.files[0].name, id: attachment.id}]
             }
         };
-        await fetch("/lms/v1.0/org/message-threads", {
+        const created = await fetch("/lms/v1.0/org/message-threads", {
             method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(thread)
         }).catch(() => {});
-    };
+        if (!created?.ok) return;
+        const { id } = await created.json();
+        if (resolve) {
+            // The create acknowledgement arrives before the SPA completes its status update.
+            await new Promise(ready => setTimeout(ready, 160));
+            const saved = await fetch("/lms/v1.0/org/message-threads/" + id, {
+                method: "PUT", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ issueState: "resolved", title: thread.title })
+            });
+            if (!saved.ok) return;
+        }
+        location.replace("/message-threads");
+    }
+} else if (path === "/message-thread-details/501/update") {
+    fetch("/lms/v1.0/org/message-threads/501").then(r => r.json()).then(thread => {
+        screenRoot.innerHTML = '<app-message-thread-details><div class="issue-state-select-container"><mat-select role="combobox"></mat-select></div></app-message-thread-details>';
+        const status = screenRoot.querySelector("mat-select");
+        status.textContent = thread.issueState === "resolved" ? "解決済" : "対応中";
+    });
 }
 </script>

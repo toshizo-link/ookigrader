@@ -22,6 +22,9 @@ public sealed class GuardianDeliveryProcessor(
     private const int MaximumAttachmentBytes = 25 * 1024 * 1024;
     private const string UnknownSendDetail =
         "送信結果を確認できません。自動再送は行いません。School Managerの送信済みメッセージを確認してください。";
+    private const string ResolutionUnconfirmedCode = "school_manager_resolution_unconfirmed";
+    private const string ResolutionUnconfirmedDetail =
+        "メッセージは送信済みです。スクマネで送信済みのメッセージを開き、状況が「対応中」の場合は「解決済」に変更してください。";
 
     internal Task<bool> RecoverInterruptedSendsAsync(CancellationToken cancellationToken) =>
         writeCoordinator.ExecuteAsync(async token =>
@@ -163,11 +166,8 @@ public sealed class GuardianDeliveryProcessor(
             }
             else
             {
-                await CompleteSendAsync(
-                        delivery.Id,
-                        result.ThreadId!,
-                        now,
-                        cancellationToken)
+                // Persist the confirmed send even if shutdown interrupted the separate status check.
+                await CompleteSendAsync(delivery.Id, result, now)
                     .ConfigureAwait(false);
             }
         }
@@ -406,9 +406,8 @@ public sealed class GuardianDeliveryProcessor(
 
     private Task CompleteSendAsync(
         string deliveryId,
-        string threadId,
-        DateTimeOffset now,
-        CancellationToken cancellationToken) =>
+        SchoolManagerDeliveryResult result,
+        DateTimeOffset now) =>
         UpdateAsync(deliveryId, delivery =>
         {
             if (delivery.State != "sending")
@@ -420,10 +419,11 @@ public sealed class GuardianDeliveryProcessor(
             delivery.State = "sent";
             delivery.SentAt = now;
             delivery.SentLocalDate = GuardianDeliverySchedule.TokyoDate(now);
-            delivery.SchoolManagerThreadId = threadId;
-            delivery.LastErrorCode = null;
-            delivery.SafeErrorDetail = null;
-        }, cancellationToken, "guardian_delivery.sent", "school_manager_confirmed",
+            delivery.SchoolManagerThreadId = result.ThreadId;
+            delivery.LastErrorCode = result.ResolutionConfirmed ? null : ResolutionUnconfirmedCode;
+            delivery.SafeErrorDetail = result.ResolutionConfirmed ? null : ResolutionUnconfirmedDetail;
+        }, CancellationToken.None, "guardian_delivery.sent",
+            result.ResolutionConfirmed ? "school_manager_confirmed" : ResolutionUnconfirmedCode,
             markSettingsSuccess: true);
 
     private Task FailAsync(

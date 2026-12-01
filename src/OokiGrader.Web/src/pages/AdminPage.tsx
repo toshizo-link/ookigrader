@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useRuntimeCapabilities } from "../hooks/useRuntimeCapabilities";
 import { useSearchParams } from "../router";
 import { SchoolManagerMessageTemplates } from "./SchoolManagerMessageTemplates";
+import { SchoolManagerDeliveryWarnings } from "./SchoolManagerDeliveryWarnings";
 import { Icon } from "../components/Icon";
 import {
   Badge,
@@ -401,7 +402,12 @@ export function AdminPage() {
         />
       ) : null}
       {tab === "staff" ? <StaffView query={staff} roles={roles} /> : null}
-      {tab === "school-manager" ? <SchoolManagerMessageTemplates /> : null}
+      {tab === "school-manager" ? (
+        <>
+          <SchoolManagerDeliveryWarnings />
+          <SchoolManagerMessageTemplates />
+        </>
+      ) : null}
       {tab === "storage" ? <StorageView query={storage} /> : null}
       {tab === "jobs" ? <JobsView query={jobs} /> : null}
     </div>
