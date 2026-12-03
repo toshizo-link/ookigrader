@@ -21,13 +21,18 @@ public sealed record ResultReportDocument(
     string? OriginalScanSha256 = null,
     int? MaximumMistakesToPass = null,
     bool AlwaysShowQuestionPoints = false,
-    bool CorrectnessOnly = false)
+    bool CorrectnessOnly = false,
+    ResultReportHistory? History = null)
 {
     public bool ShowQuestionPoints => !CorrectnessOnly && (AlwaysShowQuestionPoints || Questions.Any(question =>
         question.MaximumPointsMilli != Questions[0].MaximumPointsMilli
         || question.Outcome == "partial"
         || question.AwardedPointsMilli != (question.Outcome == "correct" ? question.MaximumPointsMilli : 0)));
 }
+
+public sealed record ResultReportHistory(string SeriesName, IReadOnlyList<ResultHistoryRow> Rows);
+public sealed record ResultHistoryRow(IReadOnlyList<ResultHistoryCell> Cells);
+public sealed record ResultHistoryCell(string Label, IReadOnlyList<bool?> Attempts);
 
 public sealed record ResultReportQuestion(
     string DisplayLabel,

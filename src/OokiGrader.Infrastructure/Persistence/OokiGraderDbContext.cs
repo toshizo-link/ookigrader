@@ -268,6 +268,7 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
     {
         modelBuilder.Entity<StudentEntity>(builder =>
         {
+            builder.HasQueryFilter(student => student.Status != "erasure_pending");
             builder.ToTable("student", table =>
             {
                 table.HasCheckConstraint(
@@ -351,6 +352,8 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
             ConfigureUlid(builder, entity => entity.Id);
             ConfigureUlid(builder, entity => entity.ActiveVersionId);
             ConfigureUlid(builder, entity => entity.CreatedByStaffUserId);
+            builder.HasIndex(entity => entity.TestSeriesName).HasDatabaseName("ix_test_template_series");
+            builder.Property(entity => entity.TitleEditedByTeacher).HasDefaultValue(false);
             builder.Property(entity => entity.Title).HasMaxLength(500);
             builder.Property(entity => entity.DefaultPointsMilli)
                 .HasDefaultValue(1_000L);
@@ -918,6 +921,7 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
 
         modelBuilder.Entity<SubmissionEntity>(builder =>
         {
+            builder.HasQueryFilter(submission => submission.VoidReason != SubmissionEntity.TeacherDeletionReason);
             builder.ToTable("submission", table =>
             {
                 table.HasCheckConstraint("ck_submission_attempt", "attempt_number > 0");
@@ -1510,6 +1514,8 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
 
         modelBuilder.Entity<VisualDuplicateEntity>(builder =>
         {
+            builder.HasQueryFilter(entity => entity.Submission.VoidReason != SubmissionEntity.TeacherDeletionReason
+                && entity.CandidateSubmission.VoidReason != SubmissionEntity.TeacherDeletionReason);
             builder.ToTable("visual_duplicate", table =>
             {
                 table.HasCheckConstraint(
@@ -2347,6 +2353,7 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
     {
         modelBuilder.Entity<ExportRecordEntity>(builder =>
         {
+            builder.HasQueryFilter(export => export.Submission.VoidReason != SubmissionEntity.TeacherDeletionReason);
             builder.ToTable("export_record", table =>
             {
                 table.HasCheckConstraint(
@@ -2387,6 +2394,7 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
             builder.Property(entity => entity.Type).HasMaxLength(32);
             builder.Property(entity => entity.RendererVersion).HasMaxLength(100);
             builder.Property(entity => entity.SourceHash).HasMaxLength(64);
+            builder.Property(entity => entity.SeriesHistoryFingerprint).HasMaxLength(64);
             builder.Property(entity => entity.Sha256).HasMaxLength(64);
             builder.Property(entity => entity.State).HasMaxLength(32);
             builder.Property(entity => entity.ErrorCode).HasMaxLength(200);

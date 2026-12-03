@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent, type DragEvent } from "react";
+import { TemplateSeriesFields, seriesRoundLabel } from "../components/TemplateSeriesFields";
 import { Icon } from "../components/Icon";
 import { Button, Card, Field, InlineAlert, PageHeader } from "../components/ui";
 import { ApiError, newIdempotencyKey, uploadFile } from "../lib/api";
@@ -12,6 +13,7 @@ import {
 } from "../lib/templateGeneration";
 import { Link, useNavigate } from "../router";
 import type {
+  TemplateSeriesMetadata,
   TemplateGenerationAnswerStyle,
   TemplateGenerationBatch,
   TemplateGenerationSubject,
@@ -72,6 +74,7 @@ const SUBJECTS: TemplateGenerationSubject[] = ["算数", "国語", "理科", "�
 
 export function TemplateCreatePage() {
   const navigate = useNavigate();
+  const [series, setSeries] = useState<TemplateSeriesMetadata>({});
   const [testType, setTestType] = useState<TestTypeSelection>("");
   const [subject, setSubject] = useState<SubjectSelection>("");
   const [correctnessOnly, setCorrectnessOnly] = useState(false);
@@ -87,6 +90,7 @@ export function TemplateCreatePage() {
   const [error, setError] = useState<string>();
 
   const settingsValid =
+    (series.seriesRound == null || (Number.isInteger(series.seriesRound) && series.seriesRound >= 1 && series.seriesRound <= 999)) &&
     Boolean(testType && subject) &&
     (testType !== "other" || Boolean(answerStyle));
   const busy =
@@ -216,6 +220,7 @@ export function TemplateCreatePage() {
         testType,
         subject,
         answerStyle: testType === "other" ? answerStyle || null : null,
+        ...(series.testSeriesName?.trim() ? series : {}),
         ...(correctnessOnly ? { correctnessOnly: true } : {}),
         ...(source.sourceRowVersion !== undefined
           ? { expectedSourceRowVersion: source.sourceRowVersion }
@@ -268,7 +273,7 @@ export function TemplateCreatePage() {
       <PageHeader
         eyebrow="テンプレート作成"
         title="テストからテンプレートを作成"
-        description="試験タイプと教科を先に指定し、PDFを決まったルールで分割して作成します。"
+        description="問題用紙の形式と教科を先に指定し、PDFを決まったルールで分割して作成します。"
         backAction={
           <Link className="back-link" to="/templates">
             <Icon name="arrowLeft" size={17} />
@@ -315,14 +320,14 @@ export function TemplateCreatePage() {
 
         <div className="template-settings-grid">
           <Field
-            label="試験タイプ"
+            label="問題用紙の形式"
             htmlFor="template-test-type"
             required
             hint="HOPとSTEPの分割方法は固定されています。"
           >
             <select
               id="template-test-type"
-              aria-label="試験タイプ"
+              aria-label="問題用紙の形式"
               value={testType}
               disabled={busy}
               onChange={(event) =>
@@ -396,6 +401,8 @@ export function TemplateCreatePage() {
             </Field>
           ) : null}
         </div>
+
+        <TemplateSeriesFields value={series} batch disabled={busy} onChange={next => { setSeries(next); invalidatePlan(); }} />
 
         {testType ? (
           <div className="template-setting-note">
@@ -562,13 +569,14 @@ export function TemplateCreatePage() {
 
           <dl className="template-plan-summary">
             <div>
-              <dt>試験タイプ</dt>
+              <dt>問題用紙の形式</dt>
               <dd>{testTypeLabel(batch.testType)}</dd>
             </div>
             <div>
               <dt>教科</dt>
               <dd>{batch.subject}</dd>
             </div>
+            {batch.testSeriesName && <div><dt>テストタイプ</dt><dd>{batch.testSeriesName}</dd></div>}
             <div>
               <dt>配点</dt>
               <dd>{correctnessOnly ? "なし（正誤のみ）" : "あり"}</dd>
@@ -593,7 +601,8 @@ export function TemplateCreatePage() {
             {batch.units.map((unit) => (
               <div key={`${unit.sequence}-${unit.firstPage}`}>
                 <span>{unit.sequence}</span>
-                <strong>{pageRangeLabel(unit)}</strong>
+                <strong>{pageRangeLabel(unit)}{batch.seriesRound != null &&
+                  <small className="series-round-sequence">{seriesRoundLabel(batch.seriesTerm, batch.seriesRound + (unit.stepSetIndex ?? unit.sequence) - 1)}</small>}</strong>
                 {unit.stepSetIndex ? (
                   <small>セット {unit.stepSetIndex}</small>
                 ) : null}

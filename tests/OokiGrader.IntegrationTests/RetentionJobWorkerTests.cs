@@ -91,6 +91,29 @@ public sealed class RetentionJobWorkerTests
                 .SingleAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TeacherDeletedRecentSubmissionReleasesScanAndPreservesSharedBytes(bool shared)
+    {
+        await using var fixture = await RetentionFixture.CreateAsync();
+        var seeded = await fixture.SeedSubmissionAsync(fixture.UtcNow.AddHours(-1), includeGrade: true, sharedRecentSubmission: shared);
+        await using (var db = fixture.Factory.CreateDbContext())
+        {
+            var submission = await db.Submissions.SingleAsync(s => s.Id == seeded.SubmissionId);
+            submission.State = "voided";
+            submission.VoidedAt = fixture.UtcNow;
+            submission.VoidReason = SubmissionEntity.TeacherDeletionReason;
+            await db.SaveChangesAsync();
+        }
+        Assert.True(await fixture.CreateWorker().ProcessNextAsync());
+        Assert.Equal(shared, await fixture.ContentStore.ExistsAsync(seeded.Locator));
+        await using var check = fixture.Factory.CreateDbContext();
+        var hidden = await check.Submissions.IgnoreQueryFilters().SingleAsync(s => s.Id == seeded.SubmissionId);
+        Assert.Equal("scan_deleted", hidden.ScanPayloadState);
+        Assert.False(await check.Submissions.AnyAsync(s => s.Id == seeded.SubmissionId));
+    }
+
     [Fact]
     public async Task AgeCleanupDeletesOrderedScanSourcesAndCompositeWhileRetainingLineage()
     {

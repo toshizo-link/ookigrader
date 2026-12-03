@@ -77,7 +77,7 @@ public static class TemplateGenerationBatchEndpoints
                     principal.IsInRole("administrator"),
                     OperationId(context),
                     context.TraceIdentifier,
-                    request.CorrectnessOnly),
+                    request.CorrectnessOnly, request.TestSeriesName, request.SeriesTerm, request.SeriesRound),
                 cancellationToken);
             ApiHelpers.SetRevisionEtag(context.Response, batch.RowVersion);
             return Results.Created(
@@ -416,7 +416,10 @@ public sealed record CreateTemplateGenerationBatchRequest(
     string Subject,
     AnswerStyle? AnswerStyle,
     long ExpectedSourceRowVersion,
-    bool CorrectnessOnly = false);
+    bool CorrectnessOnly = false,
+    string? TestSeriesName = null,
+    string? SeriesTerm = null,
+    int? SeriesRound = null);
 
 public sealed record GenerateTemplateGenerationBatchRequest(
     long? ExpectedRowVersion);

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { seriesRoundLabel } from "../components/TemplateSeriesFields";
 import { Icon } from "../components/Icon";
 import {
   Button,
@@ -258,9 +259,11 @@ export function TemplateGenerationProgressPage() {
 
       <dl className="template-plan-summary template-progress-summary">
         <div>
-          <dt>試験タイプ</dt>
+          <dt>問題用紙の形式</dt>
           <dd>{testTypeLabel(batch.testType)}</dd>
         </div>
+        {batch.testSeriesName && <div><dt>テストタイプ</dt><dd>{batch.testSeriesName}</dd></div>}
+        {batch.seriesRound != null && <div><dt>開始回</dt><dd>{seriesRoundLabel(batch.seriesTerm, batch.seriesRound)}</dd></div>}
         <div>
           <dt>教科</dt>
           <dd>{batch.subject}</dd>
@@ -375,7 +378,7 @@ export function generationProgressCopy(batch: TemplateGenerationBatch) {
   if (batch.status === "validating") {
     return {
       title: "PDFを分割しています",
-      detail: "選択した試験タイプの固定ルールを適用しています。",
+      detail: "選択した問題用紙の形式の固定ルールを適用しています。",
     };
   }
   if (batch.status === "draft") {

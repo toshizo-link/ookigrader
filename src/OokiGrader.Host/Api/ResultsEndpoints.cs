@@ -752,6 +752,7 @@ public static partial class ResultsEndpoints
                     submission.AssignedStudent.StudentNumber,
                     submission.AssignedStudent.DisplayName,
                 },
+            submissionRevision = submission.Revision,
             testSessionId = submission.TestSessionId,
             submission.TestSession.TestDate,
             testTitle = submission.TestSession.TitleOverride

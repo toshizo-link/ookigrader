@@ -50,7 +50,7 @@ public static class ResultPdfComposer
         using var combined = new PdfDocument();
         combined.Info.Title = $"{report.TestTitle} - 答案・成績表";
         combined.Info.Author = report.SchoolName;
-        combined.Info.Subject = $"答案・成績表 {report.ReportId}";
+        combined.Info.Subject = "採点結果と答案";
         combined.Info.Creator = $"Ooki Grader {ResultPdfRenderer.CurrentRendererVersion}";
         combined.Info.CreationDate = report.GeneratedAt.UtcDateTime;
         combined.Info.ModificationDate = report.GeneratedAt.UtcDateTime;

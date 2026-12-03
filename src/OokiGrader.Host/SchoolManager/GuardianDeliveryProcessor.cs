@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using OokiGrader.Application.Abstractions;
 using OokiGrader.Application.Identifiers;
+using OokiGrader.Host.Reports;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
 using OokiGrader.Reports.Pdf;
@@ -130,7 +131,7 @@ public sealed class GuardianDeliveryProcessor(
         try
         {
             var message = await TryStartAttemptAsync(
-                    delivery.Id,
+                    delivery,
                     settings,
                     now,
                     cancellationToken)
@@ -266,6 +267,7 @@ public sealed class GuardianDeliveryProcessor(
             .Select(item => new DeliveryMaterial(
                 item.Id,
                 item.Kind,
+                item.ExportRecordId,
                 item.StudentId,
                 item.Student.StudentNumber,
                 item.Student.DisplayName,
@@ -332,7 +334,7 @@ public sealed class GuardianDeliveryProcessor(
     }
 
     private Task<GuardianMessage?> TryStartAttemptAsync(
-        string deliveryId,
+        DeliveryMaterial material,
         SchoolManagerSettingsEntity settings,
         DateTimeOffset now,
         CancellationToken cancellationToken) =>
@@ -343,9 +345,11 @@ public sealed class GuardianDeliveryProcessor(
             // Keep the recipient/source check and the claim atomic with concurrent grading writes.
             await using var transaction = await db.Database.BeginTransactionAsync(token)
                 .ConfigureAwait(false);
-            var delivery = await db.GuardianDeliveries.SingleAsync(item => item.Id == deliveryId, token)
+            var deliveryId = material.Id;
+            var delivery = await db.GuardianDeliveries.Include(d => d.ExportRecord)
+                .SingleOrDefaultAsync(item => item.Id == deliveryId, token)
                 .ConfigureAwait(false);
-            if (delivery.State != "ready"
+            if (delivery is null || delivery.State != "ready" || delivery.ExportRecordId != material.ExportRecordId
                 || !await db.SchoolManagerSettings.AnyAsync(item => item.Id == settings.Id
                     && item.Enabled && item.Revision == settings.Revision, token).ConfigureAwait(false))
             {
@@ -362,6 +366,26 @@ public sealed class GuardianDeliveryProcessor(
                 return null;
             }
 
+            // A corrected or deleted earlier attempt can change this student's history
+            // without changing this submission's revision. Check immediately before sending.
+            if (delivery.Kind == "result_pdf" && delivery.ExportRecord is { } originalExport)
+            {
+                var current = await db.Submissions.Where(s => s.Id == delivery.SubmissionId)
+                    .Select(s => new { Series = s.TestSession.TemplateVersion.TestTemplate.TestSeriesName, s.FinalizedAt })
+                    .SingleAsync(token).ConfigureAwait(false);
+                var history = await ResultSeriesHistory.LoadAsync(db, current.Series, delivery.StudentId,
+                    current.FinalizedAt!.Value, token).ConfigureAwait(false);
+                if (history?.Fingerprint != originalExport.SeriesHistoryFingerprint)
+                {
+                    var source = await ResultReportSourceLoader.LoadAsync(db, delivery.SubmissionId!, UlidId.New(now),
+                        now, includeTeacherComments: false, token).ConfigureAwait(false);
+                    await AutomaticResultDeliveryPlanner.RefreshAttachmentAsync(db, delivery, source, now, token)
+                        .ConfigureAwait(false);
+                    await db.SaveChangesAsync(token).ConfigureAwait(false);
+                    await transaction.CommitAsync(token).ConfigureAwait(false);
+                    return null;
+                }
+            }
             var message = delivery.Kind == "result_pdf"
                 ? GuardianResultMessage.Format(delivery,
                     await db.GuardianMessageTemplates.AsNoTracking().SingleOrDefaultAsync(token).ConfigureAwait(false)
@@ -531,6 +555,7 @@ public sealed class GuardianDeliveryProcessor(
     private sealed record DeliveryMaterial(
         string Id,
         string Kind,
+        string? ExportRecordId,
         string StudentId,
         string StudentNumber,
         string StudentDisplayName,

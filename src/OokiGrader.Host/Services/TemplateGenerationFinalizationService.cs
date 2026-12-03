@@ -1000,6 +1000,9 @@ public sealed class TemplateGenerationFinalizationService
         {
             Id = templateId,
             Title = unit.FinalTemplateName!,
+            TestSeriesName = batch.TestSeriesName,
+            SeriesTerm = batch.SeriesTerm,
+            SeriesRound = batch.SeriesRound + (unit.StepSetIndex ?? unit.Sequence) - 1,
             Subject = batch.Subject,
             Category = CategoryLabel(batch.TestType),
             GradeLabel = GradeLabel(unit.ResolvedGrade),
@@ -1944,7 +1947,7 @@ public sealed class TemplateGenerationFinalizationService
                 changed = true;
             }
 
-            if (!string.Equals(
+            if (!template.TitleEditedByTeacher && !string.Equals(
                     template.Title,
                     expectedName,
                     StringComparison.Ordinal))

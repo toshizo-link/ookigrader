@@ -418,7 +418,7 @@ public sealed partial class RetentionJobWorker(
                          .Select(item => item.SubmissionId)
                          .Distinct(StringComparer.Ordinal))
             {
-                var submission = await db.Submissions
+                var submission = await db.Submissions.IgnoreQueryFilters()
                     .SingleAsync(item => item.Id == submissionId, token)
                     .ConfigureAwait(false);
                 submission.ScanPayloadState = "deletion_pending";
@@ -444,7 +444,7 @@ public sealed partial class RetentionJobWorker(
         long cleanupTargetBytes,
         CancellationToken cancellationToken)
     {
-        var submissions = await db.Submissions
+        var submissions = await db.Submissions.IgnoreQueryFilters()
             .AsNoTracking()
             .Where(item =>
                 item.ScanPayloadState == "scan_available"
@@ -452,7 +452,8 @@ public sealed partial class RetentionJobWorker(
             .Select(item => new SubmissionCandidate(
                 item.Id,
                 item.State,
-                item.UploadCompletedAt!.Value))
+                item.UploadCompletedAt!.Value,
+                item.VoidReason == SubmissionEntity.TeacherDeletionReason))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         if (submissions.Count == 0)
@@ -562,7 +563,7 @@ public sealed partial class RetentionJobWorker(
                 StringComparer.Ordinal);
         var ageCandidates = submissions
             .Where(item =>
-                item.UploadCompletedAt < cutoff
+                (item.Removed || item.UploadCompletedAt < cutoff)
                 && referencesBySubmission.ContainsKey(item.Id))
             .OrderBy(item => item.UploadCompletedAt)
             .ThenBy(item => item.Id, StringComparer.Ordinal)
@@ -762,7 +763,7 @@ public sealed partial class RetentionJobWorker(
                 .Select(item => item.SubmissionId)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
-            var submissions = await db.Submissions
+            var submissions = await db.Submissions.IgnoreQueryFilters()
                 .Where(item => submissionIds.Contains(item.Id))
                 .ToListAsync(token)
                 .ConfigureAwait(false);
@@ -1000,7 +1001,7 @@ public sealed partial class RetentionJobWorker(
                 .Select(item => item.SubmissionId)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
-            var submissions = await db.Submissions
+            var submissions = await db.Submissions.IgnoreQueryFilters()
                 .Where(item => submissionIds.Contains(item.Id))
                 .ToListAsync(token)
                 .ConfigureAwait(false);
@@ -1145,7 +1146,7 @@ public sealed partial class RetentionJobWorker(
                     .Select(item => item.SubmissionId)
                     .Distinct(StringComparer.Ordinal)
                     .ToArray();
-                var submissions = await db.Submissions
+                var submissions = await db.Submissions.IgnoreQueryFilters()
                     .Where(item => submissionIds.Contains(item.Id))
                     .ToListAsync(token)
                     .ConfigureAwait(false);
@@ -1510,7 +1511,8 @@ public sealed partial class RetentionJobWorker(
     private sealed record SubmissionCandidate(
         string Id,
         string State,
-        DateTimeOffset UploadCompletedAt);
+        DateTimeOffset UploadCompletedAt,
+        bool Removed);
 
     private sealed record RetentionReference(
         string FileReferenceId,

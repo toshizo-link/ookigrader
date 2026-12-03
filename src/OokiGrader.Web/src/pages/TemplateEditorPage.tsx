@@ -8,6 +8,7 @@ import {
 import { Link, useNavigate, useParams } from "../router";
 import { Icon } from "../components/Icon";
 import { GradingModeField, useNewSessionGradingMode } from "../components/GradingModeField";
+import { TemplateMetadataEditor } from "../components/TemplateMetadataEditor";
 import { TemplateSessionMetadata } from "../components/TemplateSessionMetadata";
 import { readableReviewMessage, TemplateValidationIssues } from "../components/TemplateValidationIssues";
 import { PassCriteriaEditor, type PassCriteria } from "../components/PassCriteriaEditor";
@@ -558,6 +559,8 @@ export function TemplateEditorPage() {
     Boolean(templateId && versionId),
   );
   const [questions, setQuestions] = useState<TemplateQuestion[]>([]);
+  const [metadataOpen, setMetadataOpen] = useState(false);
+  const [savedMetadata, setSavedMetadata] = useState<TemplateSummary>();
   const [criteriaOpen, setCriteriaOpen] = useState(false);
   const [savedCriteria, setSavedCriteria] = useState<PassCriteria>();
   const [editorLoadGeneration, setEditorLoadGeneration] = useState(0);
@@ -1115,10 +1118,12 @@ export function TemplateEditorPage() {
   }
 
   const isArchived = editor.data.template.lifecycleState === "archived";
-  const template = savedCriteria?.id === editor.data.template.id
-    && (savedCriteria.revision ?? 0) > (editor.data.template.revision ?? 0)
-    ? { ...editor.data.template, revision: savedCriteria.revision, maximumMistakesToPass: savedCriteria.maximumMistakesToPass ?? null }
-    : editor.data.template;
+  const base = savedMetadata?.id === editor.data.template.id && (savedMetadata.revision ?? 0) > (editor.data.template.revision ?? 0)
+    ? savedMetadata : editor.data.template;
+  const template = savedCriteria?.id === base.id
+    && (savedCriteria.revision ?? 0) > (base.revision ?? 0)
+    ? { ...base, revision: savedCriteria.revision, maximumMistakesToPass: savedCriteria.maximumMistakesToPass ?? null }
+    : base;
   const isDraftVersion = editor.data.version.state === "draft";
   const isPublishedVersion = editor.data.version.state === "published";
   const receptionLifecycleAvailable = !["archived", "retired"].includes(
@@ -1162,7 +1167,7 @@ export function TemplateEditorPage() {
             <Icon name="arrowLeft" />
           </Link>
           <div>
-            <h1>{editor.data.template.title}</h1>
+            <h1>{template.title}</h1>
             <span>
               第{editor.data.version.versionNumber}版{" "}
               <StatusBadge status={editor.data.version.state} />
@@ -1201,6 +1206,7 @@ export function TemplateEditorPage() {
           <span className="editor-total">
             {editor.data.version.correctnessOnly ? "配点なし（正誤のみ）" : <>合計 <strong>{formatPoints(totalPoints)}</strong>点</>}
           </span>
+          {!isArchived && <Button variant="secondary" onClick={() => setMetadataOpen(true)}>基本情報を編集</Button>}
           <Button variant="secondary" onClick={() => setCriteriaOpen(true)}>合格基準</Button>
           {canStartReception ? (
             <Button
@@ -1215,6 +1221,8 @@ export function TemplateEditorPage() {
         </div>
       </header>
 
+      {metadataOpen && <TemplateMetadataEditor template={template} onClose={() => setMetadataOpen(false)}
+        onSaved={updated => { setSavedMetadata(updated); setMetadataOpen(false); }} />}
       <Modal open={criteriaOpen} onClose={() => setCriteriaOpen(false)} title="ひな形の合格基準"
         description="このひな形で新しく始める答案受付に適用します。受付ごとに変更もできます。" size="medium">
         <PassCriteriaEditor key={template.id} template={template} readOnly={isArchived} onSaved={setSavedCriteria} />

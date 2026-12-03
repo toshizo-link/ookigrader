@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link, useParams, useSearchParams } from "../router";
+import { Link, useNavigate, useParams, useSearchParams } from "../router";
+import { DeleteRecordButton } from "../components/DeleteRecordButton";
 import { useSession } from "../auth/SessionContext";
 import { Icon } from "../components/Icon";
 import { ProgressChart } from "../components/ProgressChart";
@@ -71,6 +72,7 @@ function defaultProgressFrom() {
 
 export function StudentDetailPage() {
   const { studentId = "" } = useParams();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { hasAnyRole } = useSession();
   const canEdit = hasAnyRole("administrator", "teacher");
@@ -228,6 +230,14 @@ export function StudentDetailPage() {
         actions={
           <div className="student-header-actions">
             <StatusBadge status={isInactive ? "retired" : "active"} />
+            {canEdit && tab === "profile" && (
+              <DeleteRecordButton label="生徒を削除" title="生徒を削除しますか？"
+                target={`${student.displayName}（${student.studentNumber}）`}
+                description="この生徒を名簿から削除します。この生徒の答案・採点結果・合否履歴もすべて削除し、送信待ちの配信を取り消します。削除後は元に戻せません。"
+                disabled={!student.revision}
+                onDelete={() => api.delete(`/students/${encodeURIComponent(studentId)}`, { etag: `"rev-${student.revision}"` })}
+                onDeleted={() => navigate("/students", { replace: true })} />
+            )}
             {canEdit && tab === "profile" ? (
               <Button
                 variant="secondary"

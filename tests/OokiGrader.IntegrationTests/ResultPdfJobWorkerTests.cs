@@ -19,6 +19,95 @@ namespace OokiGrader.IntegrationTests;
 
 public sealed class ResultPdfJobWorkerTests
 {
+    [Fact]
+    public async Task SeriesHistoryUsesOnlyThisStudentsFinalizedAttemptsThroughThisReport()
+    {
+        await using var fixture = await ResultPdfWorkerFixture.CreateAsync();
+        var seeded = await fixture.SeedAsync();
+        await using var db = await fixture.CreateDbContextAsync();
+        var template = await db.TestTemplates.SingleAsync();
+        template.TestSeriesName = "5年理科予習シリーズ";
+        template.SeriesTerm = "upper";
+        template.SeriesRound = 4;
+        var session = await db.TestSessions.SingleAsync();
+        session.MaximumMistakesToPass = 0;
+        var current = await db.Submissions.SingleAsync();
+        var when = current.FinalizedAt!.Value;
+        var run = await db.GradingRuns.SingleAsync();
+        var question = await db.QuestionResults.SingleAsync();
+        var revision = await db.ResultRevisions.SingleAsync();
+        var student = await db.Students.SingleAsync();
+        var other = Copy(student);
+        other.Id = UlidId.New(when);
+        other.StudentNumber = other.StudentNumberNormalized = "other";
+        db.Add(other);
+        await db.SaveChangesAsync();
+
+        await AddAttemptAsync(-3, student.Id, "incorrect");
+        await AddAttemptAsync(-2, student.Id, "partial");
+        await AddAttemptAsync(-1, other.Id, "incorrect");
+        await AddAttemptAsync(1, student.Id, "incorrect"); // future retest
+        await AddAttemptAsync(2, student.Id, "incorrect", voided: true);
+        var source = await ResultReportSourceLoader.LoadAsync(db, seeded.SubmissionId, "history",
+            when.AddDays(3), false, CancellationToken.None);
+        var row = Assert.Single(Assert.IsType<ResultReportHistory>(source.Document.History).Rows);
+        Assert.Equal(12, row.Cells.Count);
+        Assert.Equal("上4回", row.Cells[3].Label);
+        Assert.Equal(new bool?[] { false, false, true }, row.Cells[3].Attempts);
+        Assert.All(row.Cells.Where(cell => cell.Label != "上4回"), cell => Assert.Empty(cell.Attempts));
+        var latest = await ResultSeriesHistory.LoadAsync(db, template.TestSeriesName, student.Id, when.AddDays(5), default);
+        Assert.Equal(new bool?[] { false, false, true, false }, latest!.History.Rows[0].Cells[3].Attempts);
+        session.MaximumMistakesToPass = null;
+        await db.SaveChangesAsync();
+        var unset = await ResultSeriesHistory.LoadAsync(db, template.TestSeriesName, student.Id, when, default);
+        Assert.All(unset!.History.Rows[0].Cells[3].Attempts, Assert.Null);
+        Assert.Equal(source.SeriesHistoryFingerprint, unset.Fingerprint);
+        Assert.NotEqual(source.SeriesHistoryFingerprint, latest.Fingerprint);
+        var earlier = await db.Submissions.SingleAsync(s => s.FinalizedAt == when.AddDays(-2));
+        earlier.State = "voided";
+        earlier.VoidedAt = when;
+        earlier.VoidReason = SubmissionEntity.TeacherDeletionReason;
+        await db.SaveChangesAsync();
+        var afterDeletion = await ResultSeriesHistory.LoadAsync(db, template.TestSeriesName, student.Id, when, default);
+        Assert.NotEqual(source.SeriesHistoryFingerprint, afterDeletion!.Fingerprint);
+        Assert.Equal(2, afterDeletion.History.Rows[0].Cells[3].Attempts.Count);
+
+        T Copy<T>(T entity) where T : class => (T)db.Entry(entity).CurrentValues.ToObject();
+
+        async Task AddAttemptAsync(int days, string studentId, string outcome, bool voided = false)
+        {
+            var date = when.AddDays(days);
+            var sub = Copy(current);
+            sub.Id = UlidId.New(date);
+            sub.AssignedStudentId = studentId;
+            sub.FinalizedAt = date;
+            sub.AttemptNumber = days + 8;
+            sub.CanonicalForSession = false;
+            sub.CurrentGradingRunId = null;
+            sub.VoidedAt = voided ? date : null;
+            if (voided) sub.State = "voided";
+            db.Add(sub);
+            var attempt = Copy(run);
+            attempt.Id = UlidId.New(date);
+            attempt.SubmissionId = sub.Id;
+            db.Add(attempt);
+            var answer = Copy(question);
+            answer.Id = UlidId.New(date);
+            answer.GradingRunId = attempt.Id;
+            answer.CurrentRevisionId = null;
+            db.Add(answer);
+            var mark = Copy(revision);
+            mark.Id = UlidId.New(date);
+            mark.QuestionResultId = answer.Id;
+            mark.Outcome = outcome;
+            db.Add(mark);
+            await db.SaveChangesAsync();
+            sub.CurrentGradingRunId = attempt.Id;
+            answer.CurrentRevisionId = mark.Id;
+            await db.SaveChangesAsync();
+        }
+    }
+
     [Theory]
     [InlineData(TestType.Hop, true)]
     [InlineData(TestType.Step, true)]

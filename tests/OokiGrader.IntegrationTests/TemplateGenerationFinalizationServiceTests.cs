@@ -167,6 +167,37 @@ public sealed class TemplateGenerationFinalizationServiceTests
     }
 
     [Fact]
+    public async Task GeneratedSeriesRoundsAdvanceByStepSetAndKeepTeacherRenamesOnRepeatConfirmation()
+    {
+        await using var fixture = await FinalizationFixture.CreateAsync();
+        var seeded = await fixture.SeedBatchAsync(TestType.Step, unitCount: 6, draftFactory: CreateMultiQuestionStepDraft);
+        var batch = await fixture.Db.TemplateGenerationBatches.SingleAsync(b => b.Id == seeded.BatchId);
+        batch.TestSeriesName = "5年算数";
+        batch.SeriesTerm = "lower";
+        batch.SeriesRound = 4;
+        await fixture.Db.SaveChangesAsync();
+        var command = new ConfirmTemplateGenerationBatchCommand(batch.Id, batch.Revision, fixture.StaffId,
+            IsAdministrator: false, OperationId: "series", CorrelationId: "series");
+        var completed = await fixture.Service.ConfirmAsync(command, CancellationToken.None);
+        foreach (var unit in completed.Units)
+        {
+            var template = await fixture.Db.TestTemplates.SingleAsync(t => t.Id == unit.CreatedTemplateId);
+            Assert.Equal("5年算数", template.TestSeriesName);
+            Assert.Equal("lower", template.SeriesTerm);
+            Assert.Equal(4 + (unit.Sequence - 1) / 3, template.SeriesRound);
+            if (unit.Sequence == 1)
+            {
+                template.Title = "修正後のタイトル";
+                template.TitleEditedByTeacher = true;
+            }
+        }
+        await fixture.Db.SaveChangesAsync();
+        var repeated = await fixture.Service.ConfirmAsync(command with { ExpectedRowVersion = completed.RowVersion },
+            CancellationToken.None);
+        Assert.Equal("修正後のタイトル", repeated.CreatedTemplates[0].Title);
+    }
+
+    [Fact]
     public async Task ConfirmationIsTransactionalCreatesIndependentGraphsAndIsIdempotent()
     {
         await using var fixture = await FinalizationFixture.CreateAsync();
@@ -1578,7 +1609,9 @@ public sealed class TemplateGenerationFinalizationServiceTests
                     TestType.ClassPlacement or TestType.Other => sourcePageCount,
                     _ => firstPage,
                 };
-                var suffix = testType == TestType.Step ? $"-{sequence}" : null;
+                int? setIndex = testType == TestType.Step ? index / 3 + 1 : null;
+                int? variation = testType == TestType.Step ? index % 3 + 1 : null;
+                var suffix = variation.HasValue ? $"-{variation}" : null;
                 var profile = new TemplateGenerationProfile(
                     TemplateGenerationProfile.CurrentProfileVersion,
                     testType,
@@ -1589,8 +1622,8 @@ public sealed class TemplateGenerationFinalizationServiceTests
                     sequence,
                     firstPage,
                     lastPage,
-                    StepSetIndex: testType == TestType.Step ? 1 : null,
-                    StepVariationIndex: testType == TestType.Step ? sequence : null,
+                    StepSetIndex: setIndex,
+                    StepVariationIndex: variation,
                     DeterministicSuffix: suffix,
                     TemplateGenerationProfile.CurrentSplitPolicyVersion,
                     TemplateGenerationProfile.CurrentNamingPolicyVersion,
@@ -1613,8 +1646,8 @@ public sealed class TemplateGenerationFinalizationServiceTests
                     AnswerStyle = answerStyle,
                     FirstPage = firstPage,
                     LastPage = lastPage,
-                    StepSetIndex = testType == TestType.Step ? 1 : null,
-                    StepVariationIndex = testType == TestType.Step ? sequence : null,
+                    StepSetIndex = setIndex,
+                    StepVariationIndex = variation,
                     DeterministicSuffix = suffix,
                     PromptSystem = promptSystem,
                     GenerationProfileJson = profileJson,

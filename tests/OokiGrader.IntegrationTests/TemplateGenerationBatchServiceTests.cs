@@ -50,10 +50,13 @@ public sealed class TemplateGenerationBatchServiceTests
                 IsAdministrator: false,
                 OperationId: Guid.NewGuid().ToString(),
                 CorrelationId: "test-create",
-                CorrectnessOnly: correctnessOnly),
+                CorrectnessOnly: correctnessOnly, TestSeriesName: " ５年算数 ", SeriesTerm: "lower", SeriesRound: 9),
             CancellationToken.None);
 
         Assert.Equal(TemplateGenerationBatchStatus.Draft, create.Status);
+        Assert.Equal("5年算数", create.TestSeriesName);
+        Assert.Equal("lower", create.SeriesTerm);
+        Assert.Equal(9, create.SeriesRound);
         Assert.Equal(3, create.ExpectedUnitCount);
         Assert.Equal(
             ExpectedStepRanges,

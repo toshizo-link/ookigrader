@@ -2378,7 +2378,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
         }
 
         var applied = new List<string>(5);
-        if (CanApplyInferredValue(
+        if (!template.TitleEditedByTeacher && CanApplyInferredValue(
                 "title",
                 template.Title,
                 replaceableMetadataFields,

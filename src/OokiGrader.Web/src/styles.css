@@ -2883,6 +2883,28 @@ td > small {
 }
 
 /* Template list and wizard */
+.template-series-heading {
+  margin: 0;
+  border-block: 1px solid var(--color-border);
+  padding: 10px 20px;
+  background: #f3f7f5;
+  font-size: 0.95rem;
+}
+
+.template-series-list .template-card__actions {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+
+.template-series-list .template-card__actions > svg {
+  display: none;
+}
+
+.template-settings-grid + .form-grid {
+  margin-top: 1rem;
+}
+
 .template-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3793,6 +3815,11 @@ td > small {
 
 .template-plan-units strong {
   font-size: 0.71rem;
+}
+
+.template-plan-units .series-round-sequence {
+  margin-inline-start: 8px;
+  white-space: nowrap;
 }
 
 .template-plan-units small {

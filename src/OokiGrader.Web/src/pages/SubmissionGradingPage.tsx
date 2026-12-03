@@ -4,7 +4,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link, useParams } from "../router";
+import { Link, useNavigate, useParams } from "../router";
+import { DeleteSubmissionButton } from "../components/DeleteRecordButton";
 import { Icon } from "../components/Icon";
 import {
   Badge,
@@ -132,6 +133,7 @@ function SubmissionGradingWorkspaceView({
   reload: () => void;
 }) {
   const { workspace } = envelope;
+  const navigate = useNavigate();
   const sortedResults = useMemo(
     () =>
       [...workspace.results].sort(
@@ -495,6 +497,11 @@ function SubmissionGradingWorkspaceView({
         actions={
           <>
             <StatusBadge status={workspace.submission.state} />
+            <DeleteSubmissionButton id={workspace.submission.id}
+              target={[workspace.test.title, workspace.student?.displayName, workspace.submission.fileName].filter(Boolean).join("・")}
+              disabled={saving || dirty || bulkWorking}
+              revision={workspace.submission.revision}
+              onDeleted={() => navigate(`/sessions/${encodeURIComponent(workspace.session.id)}`, { replace: true })} />
             <Button
               variant="secondary"
               leadingIcon="check"

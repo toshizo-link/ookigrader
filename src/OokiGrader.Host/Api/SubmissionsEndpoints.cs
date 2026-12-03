@@ -55,6 +55,8 @@ public static partial class SubmissionsEndpoints
             .RequireAuthorization("results")
             .RequireRateLimiting("search");
         group.MapGet("/{submissionId}", GetSubmission).RequireAuthorization("results");
+        group.MapDelete("/{submissionId}", ClassroomDeletion.DeleteSubmission)
+            .RequireAuthorization("teacher");
         group.MapPost("/{submissionId}:assignStudent", AssignStudent)
             .RequireAuthorization("teacher");
         group.MapPost("/{submissionId}:markUnidentified", MarkUnidentified)

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "../router";
 import { useSession } from "../auth/SessionContext";
 import { Icon } from "../components/Icon";
+import { DeleteSubmissionButton } from "../components/DeleteRecordButton";
 import { OrderedScanUploadBoard } from "../components/OrderedScanUploadBoard";
 import { GradingModeField, gradingModeLabels, useBatchAvailability } from "../components/GradingModeField";
 import { PassCriteriaEditor } from "../components/PassCriteriaEditor";
@@ -548,6 +549,9 @@ export function SessionDetailPage() {
                     <td>{formatDateTime(submission.updatedAt)}</td>
                     {!scanOperatorOnly ? (
                       <td className="table-action">
+                        {canManageSession && <DeleteSubmissionButton compact id={submission.id}
+                          target={[submission.fileName || "答案", submission.studentDisplayName].filter(Boolean).join("・")}
+                          revision={submission.revision} onDeleted={() => { submissions.reload(); summary.reload(); }} />}
                         {workflowHref ? (
                           <Link
                             to={workflowHref}

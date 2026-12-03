@@ -153,6 +153,8 @@ internal static class ResultReportSourceLoader
                 "The finalized question totals are inconsistent.");
         }
 
+        var history = await ResultSeriesHistory.LoadAsync(db, version.TestTemplate.TestSeriesName,
+            submission.AssignedStudent.Id, submission.FinalizedAt.Value, cancellationToken).ConfigureAwait(false);
         var document = new ResultReportDocument(
             reportId,
             settings.SchoolName,
@@ -178,7 +180,8 @@ internal static class ResultReportSourceLoader
             originalPdf?.Locator.Sha256,
             submission.TestSession.MaximumMistakesToPass,
             AlwaysShowQuestionPoints: version.TestType is TestType.Hop or TestType.Step or TestType.ClassPlacement,
-            CorrectnessOnly: version.CorrectnessOnly);
+            CorrectnessOnly: version.CorrectnessOnly,
+            History: history?.History);
         return new ResultReportSource(
             document,
             submission.Id,
@@ -189,7 +192,8 @@ internal static class ResultReportSourceLoader
             version.VersionNumber,
             originalPdf,
             ResultReportSourceHasher.Compute(document),
-            submission.TestSession.TemplateSubjectSnapshot ?? version.TestTemplate.Subject);
+            submission.TestSession.TemplateSubjectSnapshot ?? version.TestTemplate.Subject,
+            history?.Fingerprint);
     }
 }
 
@@ -203,7 +207,8 @@ internal sealed record ResultReportSource(
     int TemplateVersionNumber,
     ResultReportScanSource? OriginalPdf,
     string SourceHash,
-    string? Subject = null);
+    string? Subject = null,
+    string? SeriesHistoryFingerprint = null);
 
 internal sealed record ResultReportScanSource(ContentObjectLocator Locator);
 

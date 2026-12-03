@@ -26,6 +26,8 @@ public static class StudentsEndpoints
         group.MapPost("/", CreateStudent).RequireAuthorization("teacher");
         group.MapGet("/{studentId}", GetStudent);
         group.MapPatch("/{studentId}", UpdateStudent).RequireAuthorization("teacher");
+        group.MapDelete("/{studentId}", ClassroomDeletion.DeleteStudent)
+            .RequireAuthorization("teacher");
         group.MapPost("/{studentId}:deactivate", DeactivateStudent)
             .RequireAuthorization("teacher");
         group.MapPost("/{studentId}:reactivate", ReactivateStudent)

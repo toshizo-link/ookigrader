@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { DeleteRecordButton } from "../components/DeleteRecordButton";
+import { TemplateMetadataEditor } from "../components/TemplateMetadataEditor";
+import { useTemplateSeriesNames, seriesRoundLabel } from "../components/TemplateSeriesFields";
 import { Link } from "../router";
 import { Icon } from "../components/Icon";
 import {
@@ -58,7 +61,7 @@ const TEMPLATE_QUERY_OPTIONS = {
     state: ["draft", "active", "retired", "archived"],
     testType: ["hop", "step", "classPlacement", "other"],
   },
-  textParams: ["subject", "category", "course", "grade"],
+  textParams: ["subject", "category", "course", "grade", "testSeriesName"],
   defaultPageSize: 50,
 } as const;
 
@@ -70,6 +73,7 @@ const TEMPLATE_FILTER_KEYS = [
   "course",
   "grade",
   "testType",
+  "testSeriesName",
 ] as const;
 
 export function TemplatesPage() {
@@ -79,6 +83,9 @@ export function TemplatesPage() {
   const [lifecycleWorking, setLifecycleWorking] = useState(false);
   const [lifecycleError, setLifecycleError] = useState<string>();
   const [lifecycleMessage, setLifecycleMessage] = useState<string>();
+  const [editing, setEditing] = useState<TemplateSummary>();
+  const seriesNames = useTemplateSeriesNames();
+  const series = searchParams.get("testSeriesName") || "";
   const state = searchParams.get("state") || "";
   const subject = searchParams.get("subject") || "";
   const category = searchParams.get("category") || "";
@@ -96,6 +103,7 @@ export function TemplatesPage() {
             state: state || undefined,
             subject: subject || undefined,
             category: category || undefined,
+            testSeriesName: series || undefined,
             course: course || undefined,
             grade: grade || undefined,
             testType: testType || undefined,
@@ -115,7 +123,6 @@ export function TemplatesPage() {
     useApiQuery<ResumableTemplateGenerationBatchList>(
       "template-generation-resumable",
       (signal) => templateGenerationApi.listResumableBatches(signal),
-      generationEnabled,
     );
 
   const subjects = facetSuggestions(
@@ -153,13 +160,14 @@ export function TemplatesPage() {
         }
       : undefined,
     subject ? { key: "subject", label: "教科", value: subject } : undefined,
+    series ? { key: "testSeriesName", label: "テストタイプ", value: series } : undefined,
     category ? { key: "category", label: "カテゴリ", value: category } : undefined,
     course ? { key: "course", label: "コース", value: course } : undefined,
     grade ? { key: "grade", label: "学年", value: grade } : undefined,
     testType
       ? {
           key: "testType",
-          label: "テスト種別",
+          label: "問題用紙の形式",
           value:
             { hop: "HOP", step: "STEP", classPlacement: "クラス分け", other: "その他" }[
               testType
@@ -251,7 +259,7 @@ export function TemplatesPage() {
           <p>{lifecycleMessage}</p>
         </InlineAlert>
       ) : null}
-      {generationEnabled ? (
+      {generationEnabled || Boolean(resumableBatches.data?.items.length) ? (
         <ResumableGenerationPanel query={resumableBatches} />
       ) : null}
       <Card>
@@ -276,6 +284,12 @@ export function TemplatesPage() {
         </div>
 
         <div className="list-filter-panel" aria-label="テストひな形の絞り込み">
+          <label className="filter-field"><span>テストタイプ</span>
+            <select aria-label="テストタイプ" value={series} onChange={event => list.updateParam("testSeriesName", event.target.value)}>
+              <option value="">すべてのテストタイプ</option>
+              {[...new Set([...(seriesNames.data ?? []), ...(series ? [series] : [])])].map(name => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
           <label className="filter-field">
             <span>ひな形の状態</span>
             <select
@@ -314,7 +328,7 @@ export function TemplatesPage() {
             onCommit={(value) => list.updateParam("grade", value)}
           />
           <label className="filter-field">
-            <span>テスト種別</span>
+            <span>問題用紙の形式</span>
             <select
               value={testType}
               onChange={(event) => list.updateParam("testType", event.target.value)}
@@ -337,10 +351,13 @@ export function TemplatesPage() {
         ) : templates.status === "error" ? (
           <ErrorState error={templates.error} onRetry={templates.reload} />
         ) : templates.data?.items.length ? (
-          <div className="template-grid">
-            {templates.data.items.map((template) => (
+          <div className="template-series-list">
+            {Array.from(groupTemplates(templates.data.items), ([name, items]) => <section key={name}>
+              <h2 className="template-series-heading">{name || "テストタイプ未設定"}</h2>
+              <div className="template-grid">{items.map((template) => (
               <TemplateCard
                 template={template}
+                onEdit={() => setEditing(template)}
                 onLifecycleAction={() => {
                   setLifecycleError(undefined);
                   setLifecycleMessage(undefined);
@@ -348,7 +365,7 @@ export function TemplatesPage() {
                 }}
                 key={template.id}
               />
-            ))}
+            ))}</div></section>)}
           </div>
         ) : (
           <EmptyState
@@ -382,6 +399,9 @@ export function TemplatesPage() {
           onPageSizeChange={list.setPageSize}
         />
       </Card>
+      {editing && <TemplateMetadataEditor template={editing} onClose={() => setEditing(undefined)} onSaved={() => {
+        setEditing(undefined); templates.reload(); seriesNames.reload();
+      }} />}
       <Modal
         open={Boolean(lifecycleTarget)}
         onClose={() => !lifecycleWorking && setLifecycleTarget(undefined)}
@@ -507,7 +527,7 @@ function ResumableGenerationPanel({
       ) : null}
       <div className="resumable-generation-list">
         {batches.map((batch) => (
-          <ResumableGenerationRow batch={batch} key={batch.id} />
+          <ResumableGenerationRow batch={batch} key={batch.id} onRemoved={query.reload} />
         ))}
       </div>
     </Card>
@@ -516,8 +536,10 @@ function ResumableGenerationPanel({
 
 function ResumableGenerationRow({
   batch,
+  onRemoved,
 }: {
   batch: TemplateGenerationBatchSummary;
+  onRemoved: () => void;
 }) {
   const completed = Math.min(
     batch.expectedUnitCount,
@@ -560,10 +582,16 @@ function ResumableGenerationRow({
           <span style={{ width: `${progress}%` }} />
         </div>
       </div>
-      <Link className="button button--secondary button--small" to={destination}>
-        <span>{status.action}</span>
-        <Icon name="arrowRight" size={16} />
-      </Link>
+      <div className="button-row">
+        <Link className="button button--secondary button--small" to={destination}>
+          <span>{status.action}</span>
+          <Icon name="arrowRight" size={16} />
+        </Link>
+        <DeleteRecordButton label="削除" title="作成途中のひな形を削除しますか？"
+          target={`${testTypeLabel(batch.testType)}・${batch.subject}・${batch.sourcePageCount}ページ${batch.updatedAt ? `（${formatDateTime(batch.updatedAt)} 更新）` : ""}`}
+          description="この作成作業を取り消し、作成中の一覧から削除します。途中まで読み取った内容は引き継げません。"
+          onDelete={() => templateGenerationApi.cancelBatch(batch.id, batch.rowVersion)} onDeleted={onRemoved} />
+      </div>
     </article>
   );
 }
@@ -627,11 +655,23 @@ function resumableStatusPresentation(status: TemplateGenerationBatchStatus): {
   }
 }
 
+function groupTemplates(items: TemplateSummary[]) {
+  const groups = new Map<string, TemplateSummary[]>();
+  for (const item of items) {
+    const key = item.testSeriesName || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(item);
+  }
+  return groups;
+}
+
 function TemplateCard({
   template,
+  onEdit,
   onLifecycleAction,
 }: {
   template: TemplateSummary;
+  onEdit: () => void;
   onLifecycleAction: () => void;
 }) {
   const editorUrl =
@@ -653,7 +693,7 @@ function TemplateCard({
         </div>
         <h2>{template.title}</h2>
         <p>
-          {[template.subject, template.category, template.gradeLabel]
+          {[seriesRoundLabel(template.seriesTerm, template.seriesRound), template.subject, template.category, template.gradeLabel]
             .filter(Boolean)
             .join("・") || "詳細未設定"}
         </p>
@@ -671,6 +711,7 @@ function TemplateCard({
         </div>
       </div>
       <div className="template-card__actions">
+        {template.lifecycleState !== "archived" && <Button variant="quiet" size="small" onClick={onEdit}>基本情報を編集</Button>}
         <Button
           variant="quiet"
           size="small"

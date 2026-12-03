@@ -150,7 +150,13 @@ export interface StudentProgress {
 
 export type TemplateLifecycle = "draft" | "active" | "retired" | "archived" | string;
 
-export interface TemplateSummary {
+export interface TemplateSeriesMetadata {
+  testSeriesName?: string | null;
+  seriesTerm?: "upper" | "lower" | null;
+  seriesRound?: number | null;
+}
+
+export interface TemplateSummary extends TemplateSeriesMetadata {
   correctnessOnly?: boolean;
   id: string;
   title: string;
@@ -523,7 +529,7 @@ export interface CreatedTemplateLink {
   title: string;
 }
 
-export interface TemplateGenerationBatch {
+export interface TemplateGenerationBatch extends TemplateSeriesMetadata {
   batchId: string;
   status: TemplateGenerationBatchStatus;
   testType: TemplateGenerationTestType;
@@ -577,7 +583,7 @@ export interface ResumableTemplateGenerationBatchList {
   browserRecoveryOnly?: boolean;
 }
 
-export interface CreateTemplateGenerationBatchRequest {
+export interface CreateTemplateGenerationBatchRequest extends TemplateSeriesMetadata {
   correctnessOnly?: boolean;
   sourceId: string;
   testType: TemplateGenerationTestType;
@@ -777,6 +783,7 @@ export interface ResultQuestion {
 }
 
 export interface ResultDetail {
+  submissionRevision?: number;
   correctnessOnly?: boolean;
   maximumMistakesToPass?: number | null;
   mistakeCount?: number;

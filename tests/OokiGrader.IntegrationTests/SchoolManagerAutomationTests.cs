@@ -23,6 +23,34 @@ namespace OokiGrader.IntegrationTests;
 public sealed partial class SchoolManagerAutomationTests
 {
     [Fact]
+    public async Task NewlyAssignedSeriesRefreshesReadyPdfBeforeTheSingleGuardianSend()
+    {
+        await using var fixture = await AutomationFixture.CreateAsync();
+        await fixture.ConfigureAsync(dryRun: false);
+        await fixture.SeedFinalizedResultAsync();
+        Assert.True(await fixture.ResultPlanner.ProcessNextAsync());
+        Assert.True(await fixture.PdfWorker.ProcessNextAsync());
+        Assert.True(await fixture.DeliveryProcessor.ProcessNextAsync());
+        await using var db = await fixture.CreateDbContextAsync();
+        var first = await db.GuardianDeliveries.AsNoTracking().SingleAsync();
+        Assert.Equal("ready", first.State);
+        var template = await db.TestTemplates.SingleAsync();
+        template.TestSeriesName = "5年社会予習シリーズ";
+        template.SeriesRound = 3;
+        await db.SaveChangesAsync();
+        Assert.True(await fixture.DeliveryProcessor.ProcessNextAsync());
+        var rebound = await db.GuardianDeliveries.AsNoTracking().SingleAsync();
+        Assert.Equal("pending", rebound.State);
+        Assert.NotEqual(first.ExportRecordId, rebound.ExportRecordId);
+        Assert.Empty(fixture.Client.Requests);
+        Assert.True(await fixture.PdfWorker.ProcessNextAsync());
+        Assert.True(await fixture.DeliveryProcessor.ProcessNextAsync());
+        Assert.True(await fixture.DeliveryProcessor.ProcessNextAsync());
+        Assert.False(await fixture.DeliveryProcessor.ProcessNextAsync());
+        Assert.Single(fixture.Client.Requests);
+    }
+
+    [Fact]
     public async Task FinalizedResultQueuesOneCombinedPdfAndOneDelivery()
     {
         await using var fixture = await AutomationFixture.CreateAsync();

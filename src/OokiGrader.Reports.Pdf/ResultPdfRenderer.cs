@@ -9,13 +9,14 @@ using PdfSharp.Pdf.IO;
 
 namespace OokiGrader.Reports.Pdf;
 
-public sealed class ResultPdfRenderer : IResultPdfRenderer
+public sealed partial class ResultPdfRenderer : IResultPdfRenderer
 {
-    public const string CurrentRendererVersion = "pdfsharp-6.2.4-layout-5";
+    public const string CurrentRendererVersion = "pdfsharp-6.2.4-layout-6";
     private const double PageWidth = 595.28;
     private const double PageHeight = 841.89;
     private const double MarginLeft = 42;
     private const double MarginRight = 42;
+    private const double ContentWidth = PageWidth - MarginLeft - MarginRight;
     private const double HeaderTop = 28;
     private const double HeaderBottom = 62;
     private const double FooterTop = 812;
@@ -38,7 +39,8 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
     private static readonly XColor AccentPale = XColor.FromArgb(232, 246, 247);
     private static readonly XColor Border = XColor.FromArgb(207, 215, 224);
     private static readonly XColor AlternateRow = XColor.FromArgb(248, 250, 252);
-    private static readonly XColor CorrectedPale = XColor.FromArgb(255, 247, 224);
+    private static readonly XColor PassInk = XColor.FromArgb(18, 103, 71);
+    private static readonly XColor FailInk = XColor.FromArgb(152, 53, 44);
     private static readonly HashSet<string> AllowedOutcomes =
         new(StringComparer.Ordinal)
         {
@@ -57,7 +59,7 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
         using var document = new PdfDocument();
         document.Info.Title = $"{report.TestTitle} - 採点結果";
         document.Info.Author = report.SchoolName;
-        document.Info.Subject = $"結果帳票 {report.ReportId}";
+        document.Info.Subject = "採点結果";
         document.Info.Creator =
             $"Ooki Grader {CurrentRendererVersion}";
         document.Info.CreationDate = report.GeneratedAt.UtcDateTime;
@@ -69,6 +71,11 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
         var canvas = AddPage(document, pages, report, fonts);
         var showQuestionPoints = report.ShowQuestionPoints;
         DrawFirstPageSummary(canvas, report, fonts);
+        DrawHistory(document, pages, ref canvas, report, fonts);
+        if (canvas.Y + TableHeaderHeight + MinimumRowHeight > ContentBottom)
+        {
+            canvas = AddPage(document, pages, report, fonts);
+        }
         DrawTableHeader(canvas, showQuestionPoints, fonts);
 
         if (report.Questions.Count == 0)
@@ -85,14 +92,12 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
                     ref canvas,
                     report,
                     report.Questions[index],
-                    index == 0 ? null : report.Questions[index - 1],
                     index,
                     showQuestionPoints,
                     fonts);
             }
         }
 
-        DrawClosingNote(document, pages, ref canvas, report, fonts);
         DrawFooters(pages, report, fonts);
         foreach (var page in pages)
         {
@@ -181,19 +186,17 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
         var studentText = string.IsNullOrWhiteSpace(studentContext)
             ? $"生徒　{studentIdentity}"
             : $"生徒　{studentIdentity}　　{studentContext}";
+        var identityLines = WrapText(canvas.Graphics, studentText, fonts.Body, ContentWidth);
+        DrawLines(canvas.Graphics, identityLines, fonts.Body, new XSolidBrush(Ink), MarginLeft, canvas.Y, 15);
+        canvas.Y += identityLines.Count * 15;
         canvas.Graphics.DrawString(
-            studentText,
-            fonts.Body,
-            new XSolidBrush(Ink),
-            new XPoint(MarginLeft, canvas.Y + 12));
-        canvas.Graphics.DrawString(
-            $"採点日　{report.GradedDate:yyyy年M月d日}　　採点基準　第{report.TemplateVersionNumber}版",
+            $"採点日　{report.GradedDate:yyyy年M月d日}",
             fonts.Body,
             new XSolidBrush(MutedInk),
-            new XPoint(MarginLeft, canvas.Y + 32));
-        canvas.Y += 45;
+            new XPoint(MarginLeft, canvas.Y + 14));
+        canvas.Y += 26;
 
-        const double summaryHeight = 64;
+        const double summaryHeight = 74;
         canvas.Graphics.DrawRoundedRectangle(
             new XSolidBrush(AccentPale),
             MarginLeft,
@@ -204,46 +207,37 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
             6);
         var score = FormatPoints(report.EarnedPointsMilli);
         var maximum = FormatPoints(report.PossiblePointsMilli);
-        var percentage = report.PossiblePointsMilli == 0
-            ? "算出不可"
-            : $"{ComputePercentage(report.EarnedPointsMilli, report.PossiblePointsMilli):0.0}%";
         canvas.Graphics.DrawString(
-            report.CorrectnessOnly ? "正解数" : "合計",
+            report.CorrectnessOnly ? "正解数" : "合計得点",
             fonts.Small,
             new XSolidBrush(MutedInk),
-            new XPoint(MarginLeft + 16, canvas.Y + 19));
+            new XPoint(MarginLeft + 16, canvas.Y + 21));
         canvas.Graphics.DrawString(
             report.CorrectnessOnly
                 ? $"{report.Questions.Count(q => q.Outcome == "correct")} / {report.Questions.Count} 問"
                 : $"{score} / {maximum} 点",
             fonts.Score,
             new XSolidBrush(Accent),
-            new XPoint(MarginLeft + 16, canvas.Y + 47));
-        canvas.Graphics.DrawString(
-            report.CorrectnessOnly ? $"正答率　{percentage}" : $"得点率　{percentage}",
-            fonts.Body,
-            new XSolidBrush(Ink),
-            new XPoint(MarginLeft + 258, canvas.Y + 28));
-        canvas.Graphics.DrawString(
-            report.IsCorrectedGrade ? "現在の訂正済み結果" : "現在の確定結果",
-            fonts.Small,
-            new XSolidBrush(report.IsCorrectedGrade ? XColors.DarkGoldenrod : MutedInk),
-            new XPoint(MarginLeft + 258, canvas.Y + 48));
-        canvas.Y += summaryHeight + 17;
-        var outcomes = report.Questions.Select(question => question.Outcome).ToArray();
-        var passStatus = MistakePassCriteria.Evaluate(report.MaximumMistakesToPass, outcomes);
-        var criteria = report.MaximumMistakesToPass is { } maximumMistakes
-            ? $"{(passStatus == "pass" ? "合格" : "不合格")}　{MistakePassCriteria.CountMistakes(outcomes)}ミス　（{maximumMistakes}ミスまで合格）"
-            : "合否基準未設定";
-        canvas.Graphics.DrawString(criteria, fonts.Body, new XSolidBrush(Ink),
-            new XPoint(MarginLeft, canvas.Y + 12));
-        canvas.Y += 28;
+            new XPoint(MarginLeft + 16, canvas.Y + 51));
+        if (report.MaximumMistakesToPass is { } limit)
+        {
+            var mistakes = MistakePassCriteria.CountMistakes(report.Questions.Select(q => q.Outcome));
+            var passed = MistakePassCriteria.Evaluate(limit, mistakes) == "pass";
+            var x = MarginLeft + ContentWidth / 2;
+            canvas.Graphics.DrawLine(new XPen(Border, 0.7), x, canvas.Y + 12, x, canvas.Y + summaryHeight - 12);
+            canvas.Graphics.DrawString("合否判定", fonts.Small, new XSolidBrush(MutedInk), new XPoint(x + 17, canvas.Y + 16));
+            canvas.Graphics.DrawString(passed ? "合格" : "不合格", fonts.Verdict, new XSolidBrush(passed ? PassInk : FailInk),
+                new XPoint(x + 16, canvas.Y + 46));
+            canvas.Graphics.DrawString($"{mistakes}ミス　（{limit}ミスまで合格）", fonts.Body, new XSolidBrush(Ink),
+                new XPoint(x + 17, canvas.Y + 63));
+        }
+        canvas.Y += summaryHeight + 14;
     }
 
     private static void DrawTableHeader(PageCanvas canvas, bool showQuestionPoints, ReportFonts fonts)
     {
         var widths = ColumnWidths();
-        var labels = new[] { "大問・中問・小問", "生徒の解答", "模範解答", showQuestionPoints ? "正誤・得点" : "正誤" };
+        var labels = new[] { "設問番号", "生徒の解答", "模範解答", showQuestionPoints ? "正誤・得点" : "正誤" };
         var x = MarginLeft;
         for (var index = 0; index < labels.Length; index++)
         {
@@ -277,7 +271,6 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
         ref PageCanvas canvas,
         ResultReportDocument report,
         ResultReportQuestion question,
-        ResultReportQuestion? previousQuestion,
         int rowIndex,
         bool showQuestionPoints,
         ReportFonts fonts)
@@ -287,7 +280,7 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
             : question.RecognizedAnswer!;
         var modelAnswerText = question.ModelAnswers is { Count: > 0 }
             ? string.Join(" ／ ", question.ModelAnswers)
-            : "（採点基準を参照）";
+            : "―";
         var studentAnswerLines = WrapText(
             canvas.Graphics,
             studentAnswerText,
@@ -298,16 +291,20 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
             modelAnswerText,
             fonts.TableBody,
             ModelAnswerColumnWidth - (2 * CellPadding));
-        var totalLines = Math.Max(
-            1,
-            Math.Max(studentAnswerLines.Count, modelAnswerLines.Count));
+        if (report.IncludeTeacherComments && !string.IsNullOrWhiteSpace(question.TeacherComment))
+        {
+            modelAnswerLines.AddRange(WrapText(canvas.Graphics, $"先生より　{question.TeacherComment}", fonts.TableBody,
+                ModelAnswerColumnWidth - (2 * CellPadding)));
+        }
+        var middle = string.IsNullOrWhiteSpace(question.MiddleQuestionLabel) ? question.DisplayLabel : question.MiddleQuestionLabel;
+        var hierarchy = new[] { question.MajorQuestionLabel, middle, question.MinorQuestionLabel }
+            .Where(label => !string.IsNullOrWhiteSpace(label))
+            .Select(label => Regex.Replace(label!, @"[\s\u200B\uFEFF]+", " ").Trim());
+        var labelLines = WrapText(canvas.Graphics, string.Join(" / ", hierarchy), fonts.TableBody, LabelColumnWidth - 2 * CellPadding);
+        var totalLines = Math.Max(labelLines.Count, Math.Max(studentAnswerLines.Count, modelAnswerLines.Count));
         var details = showQuestionPoints
             ? $"{FormatPoints(question.AwardedPointsMilli)} / {FormatPoints(question.MaximumPointsMilli)} 点"
             : "";
-        if (question.IsCorrected)
-        {
-            details = details.Length == 0 ? "訂正済" : details + "　訂正済";
-        }
         List<string> scoreDetailLines = details.Length == 0 ? [] : WrapText(
             canvas.Graphics, details, fonts.Small, ScoreColumnWidth - 6);
         var firstChunkMinimumHeight = Math.Max(MinimumRowHeight,
@@ -339,7 +336,7 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
                 totalLines,
                 fullRowHeight,
                 continuation: false,
-                hierarchyLabel: FormatHierarchyLabel(question, previousQuestion),
+                labelLines: labelLines,
                 fonts: fonts);
             canvas.Y += fullRowHeight;
             return;
@@ -373,7 +370,7 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
                 linesInChunk,
                 height,
                 continuation,
-                FormatHierarchyLabel(question, previousQuestion),
+                labelLines,
                 fonts);
             canvas.Y += height;
             offset += linesInChunk;
@@ -384,42 +381,6 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
                 DrawTableHeader(canvas, showQuestionPoints, fonts);
             }
         }
-    }
-
-    private static string FormatHierarchyLabel(
-        ResultReportQuestion question,
-        ResultReportQuestion? previous)
-    {
-        var middle = string.IsNullOrWhiteSpace(question.MiddleQuestionLabel)
-            ? question.DisplayLabel
-            : question.MiddleQuestionLabel;
-        var majorChanged = !string.Equals(
-            question.MajorQuestionLabel,
-            previous?.MajorQuestionLabel,
-            StringComparison.Ordinal);
-        var middleChanged = majorChanged || !string.Equals(
-            middle,
-            string.IsNullOrWhiteSpace(previous?.MiddleQuestionLabel)
-                ? previous?.DisplayLabel
-                : previous.MiddleQuestionLabel,
-            StringComparison.Ordinal);
-        var labels = new List<string>(3);
-        if (majorChanged && !string.IsNullOrWhiteSpace(question.MajorQuestionLabel))
-        {
-            labels.Add(question.MajorQuestionLabel);
-        }
-
-        if (middleChanged || string.IsNullOrWhiteSpace(question.MinorQuestionLabel))
-        {
-            labels.Add(middle!);
-        }
-
-        if (!string.IsNullOrWhiteSpace(question.MinorQuestionLabel))
-        {
-            labels.Add(question.MinorQuestionLabel);
-        }
-
-        return labels.Count == 0 ? question.DisplayLabel : string.Join("\n", labels);
     }
 
     private static void DrawQuestionChunk(
@@ -433,15 +394,11 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
         int lineCount,
         double height,
         bool continuation,
-        string hierarchyLabel,
+        List<string> labelLines,
         ReportFonts fonts)
     {
         var widths = ColumnWidths();
-        var background = question.IsCorrected
-            ? CorrectedPale
-            : rowIndex % 2 == 0
-                ? XColors.White
-                : AlternateRow;
+        var background = rowIndex % 2 == 0 ? XColors.White : AlternateRow;
         var x = MarginLeft;
         foreach (var width in widths)
         {
@@ -460,17 +417,13 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
             x += width;
         }
 
-        var label = continuation ? "続き" : hierarchyLabel;
-        canvas.Graphics.DrawString(
-            label,
-            fonts.TableBody,
-            new XSolidBrush(Ink),
-            new XRect(
-                MarginLeft + 3,
-                canvas.Y + CellPadding,
-                LabelColumnWidth - 6,
-                Math.Min(height - (2 * CellPadding), BodyLineHeight)),
-            XStringFormats.TopCenter);
+        DrawLineSlice(canvas.Graphics, labelLines, offset, lineCount, fonts.TableBody,
+            new XSolidBrush(Ink), MarginLeft + CellPadding, canvas.Y + CellPadding);
+        if (continuation && offset >= labelLines.Count)
+        {
+            canvas.Graphics.DrawString("（続き）", fonts.Small, new XSolidBrush(MutedInk),
+                new XPoint(MarginLeft + CellPadding, canvas.Y + CellPadding + fonts.Small.Size));
+        }
 
         DrawLineSlice(
             canvas.Graphics,
@@ -539,32 +492,6 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
         canvas.Y += height;
     }
 
-    private static void DrawClosingNote(
-        PdfDocument document,
-        List<PageCanvas> pages,
-        ref PageCanvas canvas,
-        ResultReportDocument report,
-        ReportFonts fonts)
-    {
-        const double noteHeight = 34;
-        if (canvas.Y + noteHeight > ContentBottom)
-        {
-            canvas = AddPage(document, pages, report, fonts);
-        }
-
-        canvas.Y += 12;
-        canvas.Graphics.DrawString(
-            "この成績表は確定済みの現在結果から作成されています。",
-            fonts.Small,
-            new XSolidBrush(MutedInk),
-            new XRect(
-                MarginLeft,
-                canvas.Y,
-                PageWidth - MarginLeft - MarginRight,
-                18),
-            XStringFormats.TopLeft);
-    }
-
     private static void DrawFooters(
         IReadOnlyList<PageCanvas> pages,
         ResultReportDocument report,
@@ -579,18 +506,10 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
                 FooterTop - 5,
                 PageWidth - MarginRight,
                 FooterTop - 5);
-            graphics.DrawString(
-                $"帳票ID: {report.ReportId}",
-                fonts.Footer,
-                new XSolidBrush(MutedInk),
-                new XRect(MarginLeft, FooterTop, 250, 14),
-                XStringFormats.TopLeft);
-            graphics.DrawString(
-                $"作成: {report.GeneratedAt:yyyy-MM-dd HH:mm} UTC",
-                fonts.Footer,
-                new XSolidBrush(MutedInk),
-                new XRect(MarginLeft + 175, FooterTop, 220, 14),
-                XStringFormats.TopCenter);
+            var identity = WrapText(graphics, $"{report.StudentDisplayName}　｜　{report.TestTitle}",
+                fonts.Footer, ContentWidth - 65);
+            graphics.DrawString(identity[0] + (identity.Count > 1 ? "…" : ""), fonts.Footer, new XSolidBrush(MutedInk),
+                new XRect(MarginLeft, FooterTop, ContentWidth - 50, 14), XStringFormats.TopLeft);
             graphics.DrawString(
                 $"{index + 1} / {pages.Count}",
                 fonts.Footer,
@@ -740,11 +659,6 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
                 $"{fraction:000}".TrimEnd('0');
     }
 
-    private static decimal ComputePercentage(long earned, long possible) =>
-        possible <= 0
-            ? 0
-            : Math.Clamp((decimal)earned * 100m / possible, 0m, 100m);
-
     private static (string Mark, string Label, XColor Color) OutcomeStyle(string outcome) => outcome switch
     {
         "correct" => ("○", "正解", XColor.FromArgb(18, 118, 82)),
@@ -813,7 +727,7 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
         var syntax = Encoding.Latin1.GetString(bytes);
         syntax = Regex.Replace(
             syntax,
-            "[A-Z]{6}(?=\\+Noto#20Sans#20JP#20Thin)",
+            "[A-Z]{6}(?=\\+Noto(?:#20)?Sans(?:#20)?JP)",
             subsetTag,
             RegexOptions.CultureInvariant);
         syntax = Regex.Replace(
@@ -966,6 +880,7 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
     private sealed record ReportFonts(
         XFont Title,
         XFont Score,
+        XFont Verdict,
         XFont Body,
         XFont Small,
         XFont TableHeader,
@@ -989,6 +904,7 @@ public sealed class ResultPdfRenderer : IResultPdfRenderer
                     20,
                     XFontStyleEx.Regular,
                     options),
+                new XFont(NotoSansJpFontResolver.FamilyName, 24, XFontStyleEx.Bold, options),
                 new XFont(
                     NotoSansJpFontResolver.FamilyName,
                     10,

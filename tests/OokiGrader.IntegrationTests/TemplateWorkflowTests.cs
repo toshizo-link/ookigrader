@@ -41,6 +41,40 @@ public sealed class TemplateWorkflowTests
         JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task TeacherCanOrganizeExistingTemplatesAndCorrectTheirMetadataWithoutLosingTheVersion()
+    {
+        await using var app = await TemplateTestApplication.CreateAsync();
+        var (id, versionId) = await CreateTemplateAndVersionAsync(app, addBlankSource: false);
+        var path = $"/api/v1/templates/{id}";
+        var original = await app.SendAsync(HttpMethod.Get, path, "teacher");
+        var etag = RequiredEtag(original);
+        var data = new { title = "てこのはたらき", subject = "理科", gradeLabel = "5年生",
+            testSeriesName = " ５年理科予習シリーズ ", seriesTerm = "upper", seriesRound = 3 };
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.SendAsync(HttpMethod.Put, path + "/metadata", "scanOperator", data, etag)).StatusCode);
+        var changed = await app.SendAsync(HttpMethod.Put, path + "/metadata", "teacher", data, etag);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await app.SendAsync(HttpMethod.Put, path + "/metadata", "teacher", data, etag)).StatusCode);
+        var detail = await ReadJsonAsync(await app.SendAsync(HttpMethod.Get, path, "teacher"));
+        Assert.Equal("5年理科予習シリーズ", RequiredString(detail, "testSeriesName"));
+        Assert.Equal("てこのはたらき", RequiredString(detail, "title"));
+        Assert.Equal("upper", RequiredString(detail, "seriesTerm"));
+        Assert.Equal(3, detail.GetProperty("seriesRound").GetInt32());
+        Assert.Equal(versionId, RequiredString(detail, "activeVersionId"));
+        var options = await ReadJsonAsync(await app.SendAsync(HttpMethod.Get, "/api/v1/templates/series", "teacher"));
+        Assert.Contains(options.EnumerateArray(), item => item.GetString() == "5年理科予習シリーズ");
+        var list = await ReadJsonAsync(await app.SendAsync(HttpMethod.Get,
+            "/api/v1/templates?testSeriesName=" + Uri.EscapeDataString("5年理科予習シリーズ"), "teacher"));
+        Assert.Equal(id, RequiredString(Assert.Single(list.GetProperty("items").EnumerateArray()), "id"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await app.SendAsync(HttpMethod.Put, path + "/metadata", "teacher",
+            new { title = "テスト", subject = "理科", seriesRound = 1 }, RequiredEtag(changed))).StatusCode);
+        var cleared = await app.SendAsync(HttpMethod.Put, path + "/metadata", "teacher",
+            new { title = "テスト", subject = "理科" }, RequiredEtag(changed));
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        var reloaded = await ReadJsonAsync(await app.SendAsync(HttpMethod.Get, path, "teacher"));
+        Assert.True(!reloaded.TryGetProperty("testSeriesName", out var name) || name.ValueKind == JsonValueKind.Null);
+    }
+
+    [Fact]
     public async Task SessionPassCriteriaPersistsClearsAndRejectsStaleUnauthorizedAndArchivedChanges()
     {
         await using var application = await TemplateTestApplication.CreateAsync();

@@ -26,7 +26,7 @@ using OokiGrader.Infrastructure.Persistence.Entities;
 
 namespace OokiGrader.IntegrationTests;
 
-public sealed class DuplicateSubmissionWorkflowTests
+public sealed partial class DuplicateSubmissionWorkflowTests
 {
     [Theory]
     [InlineData("queued")]
@@ -591,6 +591,7 @@ public sealed class DuplicateSubmissionWorkflowTests
                         services.AddDataProtection();
                         services.AddSingleton<ProtectedCursorCodec>();
                         services.AddSingleton(TimeProvider.System);
+                        services.AddSingleton<IWriteCoordinator, SemaphoreWriteCoordinator>();
                         services.AddSingleton(connection);
                         services.AddSingleton<UploadLockProvider>();
                         services.AddSingleton<ContentObjectLockProvider>();
@@ -648,6 +649,7 @@ public sealed class DuplicateSubmissionWorkflowTests
                         application.UseEndpoints(endpoints =>
                         {
                             endpoints.MapSubmissionsEndpoints();
+                            endpoints.MapStudentsEndpoints();
                             endpoints.MapUploadsEndpoints();
                             endpoints.MapReviewEndpoints();
                             endpoints.MapResultsEndpoints();

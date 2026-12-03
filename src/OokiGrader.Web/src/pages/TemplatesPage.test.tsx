@@ -32,6 +32,7 @@ const apiState = vi.hoisted(() => ({
 
 vi.mock("../hooks/useApiQuery", () => ({
   useApiQuery: (key: string) =>
+    key === "template-series" ? { data: ["5年理科予習シリーズ"], status: "success", reload: vi.fn() } :
     key === "template-generation-resumable"
       ? {
           data:
@@ -165,6 +166,19 @@ describe("TemplatesPage template-generation capability", () => {
     ).toHaveAttribute("aria-valuenow", "58");
   });
 
+  it("discards a saved failed generation with its revision after confirmation even while generation is disabled", async () => {
+    capabilityState.enabled = false;
+    generationQueryState.items = [makeGenerationBatch({ id: "old-failure", status: "failed", rowVersion: 9 })];
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "削除" }));
+    expect(screen.getByRole("dialog", { name: "作成途中のひな形を削除しますか？" })).toBeVisible();
+    expect(apiState.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "削除する" }));
+    await waitFor(() => expect(generationQueryState.reload).toHaveBeenCalled());
+    expect(apiState.post).toHaveBeenCalledWith("/template-generation-batches/old-failure/cancel",
+      { expectedRowVersion: 9 }, { idempotencyKey: expect.any(String) });
+  });
+
   it("explains when the durable server list falls back to this browser", () => {
     generationQueryState.items = [makeGenerationBatch()];
     generationQueryState.browserRecoveryOnly = true;
@@ -286,7 +300,7 @@ describe("TemplatesPage list controls", () => {
     expect(screen.getByLabelText("カテゴリ")).toHaveValue("HOP");
     expect(screen.getByLabelText("コース")).toHaveValue("本科");
     expect(screen.getByLabelText("学年")).toHaveValue("小4");
-    expect(screen.getByLabelText("テスト種別")).toHaveValue("step");
+    expect(screen.getByLabelText("問題用紙の形式")).toHaveValue("step");
     expect(screen.getByLabelText("並び順")).toHaveValue("subject");
   });
 });

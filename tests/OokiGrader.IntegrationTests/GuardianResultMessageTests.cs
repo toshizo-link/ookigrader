@@ -47,17 +47,20 @@ public sealed partial class SchoolManagerAutomationTests
     }
 
     [Theory]
-    [InlineData(1, "合格", "よくできました。")]
-    [InlineData(0, "不合格", "次回もう一度挑戦しましょう。")]
-    [InlineData(null, "合否基準未設定", "お知らせです。")]
+    [InlineData(1, "合格", "よくできました。", false)]
+    [InlineData(0, "不合格", "次回もう一度挑戦しましょう。", false)]
+    [InlineData(null, "合否基準未設定", "お知らせです。", false)]
+    [InlineData(0, "不合格", "次回もう一度挑戦しましょう。", true)]
     public async Task ResultMessageUsesFinalizedPdfAndMatchingTemplate(
-        int? maximumMistakes, string verdict, string expectedParagraph)
+        int? maximumMistakes, string verdict, string expectedParagraph, bool withSeries)
     {
         await using var fixture = await AutomationFixture.CreateAsync();
         await fixture.ConfigureAsync(dryRun: false);
         await fixture.SeedFinalizedResultAsync();
         await using var db = await fixture.CreateDbContextAsync();
         var session = await db.TestSessions.SingleAsync();
+        if (withSeries)
+            (await db.TestTemplates.SingleAsync()).TestSeriesName = "6年社会";
         session.TitleOverride = "地理＜結果＞";
         session.TemplateSubjectSnapshot = "社会";
         session.MaximumMistakesToPass = maximumMistakes;

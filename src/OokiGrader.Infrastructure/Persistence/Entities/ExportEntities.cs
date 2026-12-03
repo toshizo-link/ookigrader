@@ -13,6 +13,7 @@ public sealed class ExportRecordEntity : IRevisionedEntity, IUpdatedEntity
     public string Type { get; set; } = "result_pdf";
     public string RendererVersion { get; set; } = string.Empty;
     public string SourceHash { get; set; } = string.Empty;
+    public string? SeriesHistoryFingerprint { get; set; }
     public string? BackgroundJobId { get; set; }
     public string? FileReferenceId { get; set; }
     public string? Sha256 { get; set; }

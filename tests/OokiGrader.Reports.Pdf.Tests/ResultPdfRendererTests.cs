@@ -93,6 +93,77 @@ public sealed class ResultPdfRendererTests
         Assert.Equal(1, rendered.PageCount);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FamilyReportShowsVerdictAttemptsAndReadableQuestionNumbers(bool passed)
+    {
+        var answers = new[] { "電磁石", "鉄", "コイル", "乾電池", "直列", "方位磁針" };
+        var questions = answers.Select((model, i) =>
+        {
+            var wrong = i == 1 || (!passed && i == 4);
+            return new ResultReportQuestion((i + 1).ToString(CultureInfo.InvariantCulture), "用語を答えなさい。",
+                wrong ? (i == 1 ? "銅" : "並列") : model, wrong ? 0 : 1_000, 1_000,
+                wrong ? "incorrect" : "correct", i == 0, null, [model], i < 3 ? "1" : "2",
+                i < 3 ? "(1)" : "(2)", (i % 3 + 1).ToString(CultureInfo.InvariantCulture));
+        }).ToArray();
+        var history = new ResultReportHistory("5年理科予習シリーズ", "上下".Select(term =>
+            new ResultHistoryRow(Enumerable.Range(1, 12).Select(round =>
+                new ResultHistoryCell($"{term}{round}回", (term, round) switch
+                {
+                    ('上', 4) => [false, false, true],
+                    ('下', 4) => [passed],
+                    ('上', 2) => [false],
+                    (_, 1) or (_, 3) or ('上', 7) => [true],
+                    _ => [],
+                })).ToArray())).ToArray());
+        var report = CreateReport(0, false) with
+        {
+            SchoolName = "大木スクール", StudentDisplayName = "見本 花子", StudentNumber = null,
+            TestTitle = "下第4回　電流と電磁石", StudentGradeLabel = "5年生",
+            GradedDate = new DateOnly(2026, 12, 3), MaximumMistakesToPass = 1, IsCorrectedGrade = true,
+            EarnedPointsMilli = questions.Sum(q => q.AwardedPointsMilli), PossiblePointsMilli = 6_000,
+            Questions = questions, History = history,
+        };
+        var pdf = new ResultPdfRenderer().Render(report);
+        WriteDiagnosticPdf(passed ? "family-pass.pdf" : "family-fail.pdf", pdf.PdfBytes);
+        Assert.Equal(1, pdf.PageCount);
+        using var parsed = UglyToad.PdfPig.PdfDocument.Open(pdf.PdfBytes);
+        var letters = parsed.GetPage(1).Letters;
+        var text = string.Concat(letters.Select(l => l.Value)).Replace(" ", "", StringComparison.Ordinal);
+        Assert.Contains(passed ? "合格1ミス" : "不合格2ミス", text, StringComparison.Ordinal);
+        Assert.Contains("1ミスまで合格", text, StringComparison.Ordinal);
+        Assert.Contains("5年理科予習シリーズ", text, StringComparison.Ordinal);
+        Assert.Contains("上12回", text, StringComparison.Ordinal);
+        Assert.Contains("下12回", text, StringComparison.Ordinal);
+        Assert.Contains("××○", text, StringComparison.Ordinal);
+        Assert.Contains("2/(2)/1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("帳票ID", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("採点基準", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("得点率", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("訂正済", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(letters, l => l.Value.Any(char.IsControl));
+        var revisedHistory = history with { Rows = [new ResultHistoryRow([new ResultHistoryCell("上4回", [false, true])])] };
+        Assert.NotEqual(ResultReportSourceHasher.Compute(report),
+            ResultReportSourceHasher.Compute(report with {History = revisedHistory}));
+    }
+
+    [Fact]
+    public void ManyRetakesInOneRoundContinueOntoAnotherPageWithoutDroppingAttempts()
+    {
+        var history = new ResultReportHistory("読解練習", [new ResultHistoryRow(Enumerable.Range(1, 12)
+            .Select(n => new ResultHistoryCell($"第{n}回", n == 1 ? Enumerable.Repeat<bool?>(false, 190).Append(null).ToArray() : []))
+            .ToArray())]);
+        var pdf = new ResultPdfRenderer().Render(CreateReport(0, false) with {History = history});
+        Assert.True(pdf.PageCount >= 2);
+        using var parsed = UglyToad.PdfPig.PdfDocument.Open(pdf.PdfBytes);
+        var text = string.Concat(parsed.GetPages().SelectMany(page => page.Letters).Select(l => l.Value))
+            .Replace(" ", "", StringComparison.Ordinal);
+        var legendCount = text.Split("×不合格").Length - 1;
+        Assert.Equal(190, text.Count(c => c == '×') - legendCount);
+        Assert.Contains("判定なし", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void JapaneseLongReportRendersEmbeddedFontAndMultiplePages()
     {

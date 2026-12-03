@@ -554,6 +554,7 @@ public static class ReportsEndpoints
             Type = "result_pdf",
             RendererVersion = ResultPdfRenderer.CurrentRendererVersion,
             SourceHash = source.SourceHash,
+            SeriesHistoryFingerprint = source.SeriesHistoryFingerprint,
             BackgroundJobId = jobId,
             State = "queued",
             CreatedByStaffUserId = actorStaffUserId,

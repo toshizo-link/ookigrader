@@ -7,6 +7,13 @@ namespace OokiGrader.Reports.Pdf;
 
 public static class ResultReportSourceHasher
 {
+    public static string ComputeSnapshotFingerprint(object snapshot)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Append(hash, snapshot);
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
     public static string Compute(ResultReportDocument report)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -40,6 +47,25 @@ public static class ResultReportSourceHasher
         {
             Append(hash, "maximumMistakesToPass");
             Append(hash, report.MaximumMistakesToPass);
+        }
+        if (report.History is { } history)
+        {
+            Append(hash, "seriesHistory");
+            Append(hash, history.SeriesName);
+            Append(hash, history.Rows.Count);
+            foreach (var row in history.Rows)
+            {
+                Append(hash, row.Cells.Count);
+                foreach (var cell in row.Cells)
+                {
+                    Append(hash, cell.Label);
+                    Append(hash, cell.Attempts.Count);
+                    foreach (var attempt in cell.Attempts)
+                    {
+                        Append(hash, attempt);
+                    }
+                }
+            }
         }
         Append(hash, report.Questions.Count);
         foreach (var question in report.Questions)

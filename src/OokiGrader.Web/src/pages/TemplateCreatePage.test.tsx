@@ -53,14 +53,14 @@ describe("TemplateCreatePage", () => {
   it("shows test settings before any upload surface and removes legacy routing controls", () => {
     const { container } = renderPage();
 
-    expect(screen.getByLabelText("試験タイプ")).toBeVisible();
+    expect(screen.getByLabelText("問題用紙の形式")).toBeVisible();
     expect(screen.getByLabelText("教科")).toBeVisible();
     expect(container.querySelector('input[type="file"]')).not.toBeInTheDocument();
     expect(screen.queryByLabelText("学年")).not.toBeInTheDocument();
     expect(screen.queryByText("資料の種類")).not.toBeInTheDocument();
     expect(screen.queryByText("自動判定")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("試験タイプ"), {
+    fireEvent.change(screen.getByLabelText("問題用紙の形式"), {
       target: { value: "hop" },
     });
     expect(container.querySelector('input[type="file"]')).not.toBeInTheDocument();
@@ -85,7 +85,7 @@ describe("TemplateCreatePage", () => {
 
   it("requires answer style only for Other before showing upload", () => {
     const { container } = renderPage();
-    fireEvent.change(screen.getByLabelText("試験タイプ"), {
+    fireEvent.change(screen.getByLabelText("問題用紙の形式"), {
       target: { value: "other" },
     });
     fireEvent.change(screen.getByLabelText("教科"), {
@@ -100,7 +100,7 @@ describe("TemplateCreatePage", () => {
     });
     expect(container.querySelector('input[type="file"]')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("試験タイプ"), {
+    fireEvent.change(screen.getByLabelText("問題用紙の形式"), {
       target: { value: "step" },
     });
     expect(screen.queryByLabelText("問題形式")).not.toBeInTheDocument();
@@ -115,7 +115,7 @@ describe("TemplateCreatePage", () => {
       promptSystem: "fillBlank",
     });
     const { container } = renderPage();
-    fireEvent.change(screen.getByLabelText("試験タイプ"), {
+    fireEvent.change(screen.getByLabelText("問題用紙の形式"), {
       target: { value: "other" },
     });
     fireEvent.change(screen.getByLabelText("教科"), {
@@ -271,7 +271,7 @@ function renderPage() {
 }
 
 function selectSettings(testType: "hop" | "step", subject: "算数" | "理科" | "社会") {
-  fireEvent.change(screen.getByLabelText("試験タイプ"), {
+  fireEvent.change(screen.getByLabelText("問題用紙の形式"), {
     target: { value: testType },
   });
   fireEvent.change(screen.getByLabelText("教科"), {

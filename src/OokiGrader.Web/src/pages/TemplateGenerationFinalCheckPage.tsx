@@ -1,3 +1,4 @@
+import { seriesRoundLabel } from "../components/TemplateSeriesFields";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import {
@@ -328,9 +329,10 @@ export function TemplateGenerationFinalCheckPage() {
       <Card className="template-final-summary-card">
         <dl className="template-plan-summary">
           <div>
-            <dt>試験タイプ</dt>
+            <dt>問題用紙の形式</dt>
             <dd>{testTypeLabel(batch.testType)}</dd>
           </div>
+          {batch.testSeriesName && <div><dt>テストタイプ</dt><dd>{batch.testSeriesName}</dd></div>}
           <div>
             <dt>教科</dt>
             <dd>{batch.subject}</dd>
@@ -441,6 +443,7 @@ export function TemplateGenerationFinalCheckPage() {
                 </div>
                 <div>
                   <strong>{pageRangeLabel(unit)}</strong>
+                  {batch.seriesRound != null && <small>{seriesRoundLabel(batch.seriesTerm, batch.seriesRound + (unit.stepSetIndex ?? unit.sequence) - 1)}</small>}
                   {unit.stepSetIndex ? (
                     <small>
                       セット {unit.stepSetIndex}・枝番

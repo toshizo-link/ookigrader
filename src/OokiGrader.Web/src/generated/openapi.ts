@@ -1281,7 +1281,26 @@ export type paths = {
         };
         readonly put?: never;
         readonly post?: never;
-        readonly delete?: never;
+        readonly delete: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path: {
+                    readonly studentId: string;
+                };
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         readonly options?: never;
         readonly head?: never;
         readonly patch: {
@@ -1673,6 +1692,7 @@ export type paths = {
                     readonly course?: string;
                     readonly grade?: string;
                     readonly testType?: string;
+                    readonly testSeriesName?: string;
                     readonly sort?: string;
                     readonly includeFacets?: boolean;
                     readonly cursor?: string;
@@ -1717,6 +1737,78 @@ export type paths = {
                 };
             };
         };
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/templates/series": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/templates/{templateId}/metadata": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path: {
+                    readonly templateId: string;
+                };
+                readonly cookie?: never;
+            };
+            readonly requestBody: {
+                readonly content: {
+                    readonly "application/json": components["schemas"]["UpdateTemplateMetadataRequest"];
+                };
+            };
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -3610,7 +3702,26 @@ export type paths = {
         };
         readonly put?: never;
         readonly post?: never;
-        readonly delete?: never;
+        readonly delete: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path: {
+                    readonly submissionId: string;
+                };
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -5854,14 +5965,18 @@ export type components = {
             readonly notes: null | string;
         };
         readonly CreateTemplateApiRequest: {
+            readonly notes?: null | string;
+            /** Format: int64 */
+            readonly defaultPointsMilli?: null | number | string;
             readonly title?: null | string;
             readonly subject?: null | string;
             readonly category?: null | string;
             readonly gradeLabel?: null | string;
             readonly course?: null | string;
-            readonly notes?: null | string;
-            /** Format: int64 */
-            readonly defaultPointsMilli?: null | number | string;
+            readonly testSeriesName?: null | string;
+            readonly seriesTerm?: null | string;
+            /** Format: int32 */
+            readonly seriesRound?: null | number | string;
         };
         readonly CreateTemplateGenerationBatchRequest: {
             readonly sourceId: string;
@@ -5872,6 +5987,10 @@ export type components = {
             readonly expectedSourceRowVersion: number | string;
             /** @default false */
             readonly correctnessOnly: boolean;
+            readonly testSeriesName?: null | string;
+            readonly seriesTerm?: null | string;
+            /** Format: int32 */
+            readonly seriesRound?: null | number | string;
         };
         readonly CreateTemplateVersionApiRequest: {
             readonly sourceVersionId?: null | string;
@@ -6234,6 +6353,19 @@ export type components = {
             readonly teacherNote: null | string;
             /** Format: int64 */
             readonly expectedRowVersion: number | string;
+        };
+        readonly UpdateTemplateMetadataRequest: {
+            /** Format: int64 */
+            readonly revision?: null | number | string;
+            readonly title?: null | string;
+            readonly subject?: null | string;
+            readonly category?: null | string;
+            readonly gradeLabel?: null | string;
+            readonly course?: null | string;
+            readonly testSeriesName?: null | string;
+            readonly seriesTerm?: null | string;
+            /** Format: int32 */
+            readonly seriesRound?: null | number | string;
         };
         readonly ValidateAiTaskProfileRequest: {
             readonly evaluationId: string;

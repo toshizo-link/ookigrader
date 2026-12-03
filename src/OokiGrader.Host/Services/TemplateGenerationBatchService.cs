@@ -44,7 +44,10 @@ public sealed record CreateTemplateGenerationBatchCommand(
     bool IsAdministrator,
     string OperationId,
     string CorrelationId,
-    bool CorrectnessOnly = false);
+    bool CorrectnessOnly = false,
+    string? TestSeriesName = null,
+    string? SeriesTerm = null,
+    int? SeriesRound = null);
 
 public sealed record GenerateTemplateGenerationBatchCommand(
     string BatchId,
@@ -104,7 +107,10 @@ public sealed record TemplateGenerationBatchSnapshot(
     long RowVersion,
     IReadOnlyList<TemplateGenerationUnitSnapshot> Units,
     string? SourceDisplayName,
-    IReadOnlyList<CreatedTemplateSnapshot> CreatedTemplates)
+    IReadOnlyList<CreatedTemplateSnapshot> CreatedTemplates,
+    string? TestSeriesName = null,
+    string? SeriesTerm = null,
+    int? SeriesRound = null)
 {
     public bool FinalCheckReady =>
         Status == TemplateGenerationBatchStatus.NeedsFinalCheck
@@ -214,6 +220,9 @@ public sealed class TemplateGenerationBatchService
                 "アップロード元を確認できません",
                 "アップロード済みPDFと現在の行バージョンを指定してください。");
         }
+
+        if (TemplateSeries.Validate(command.TestSeriesName, command.SeriesTerm, command.SeriesRound) is { } seriesError)
+            throw Invalid("TEMPLATE_SERIES_INVALID", "テストタイプを確認してください", seriesError);
 
         if (!SupportedSubjects.Contains(command.Subject))
         {
@@ -329,6 +338,9 @@ public sealed class TemplateGenerationBatchService
                 currentSource.Revision);
         }
 
+        if (command.SeriesRound.HasValue && command.SeriesRound.Value + plan.Max(unit => unit.StepSetIndex ?? unit.Sequence) - 1 > 999)
+            throw Invalid("TEMPLATE_SERIES_INVALID", "回を確認してください", "作成される最後の回が999以下になるようにしてください。");
+
         var batchId = _ids.NewId();
         var planHash = ComputePlanHash(
             currentSource,
@@ -341,6 +353,9 @@ public sealed class TemplateGenerationBatchService
         var batch = new TemplateGenerationBatchEntity
         {
             Id = batchId,
+            TestSeriesName = TemplateSeries.NormalizeName(command.TestSeriesName),
+            SeriesTerm = command.SeriesTerm,
+            SeriesRound = command.SeriesRound,
             Status = TemplateGenerationBatchStatus.Draft,
             TestType = command.TestType,
             Subject = command.Subject,
@@ -624,7 +639,7 @@ public sealed class TemplateGenerationBatchService
         var batch = await _db.TemplateGenerationBatches
             .AsNoTracking()
             .Include(entity => entity.Source)
-            .Include(entity => entity.Units)
+            .Include(entity => entity.Units).ThenInclude(unit => unit.CreatedTemplate)
             .SingleOrDefaultAsync(entity => entity.Id == batchId, cancellationToken)
             .ConfigureAwait(false);
         if (batch is null)
@@ -887,8 +902,9 @@ public sealed class TemplateGenerationBatchService
                 .Select(unit => new CreatedTemplateSnapshot(
                     unit.CreatedTemplateId!,
                     unit.CreatedTemplateVersionId!,
-                    unit.FinalTemplateName ?? $"テンプレート {unit.Sequence}"))
-                .ToArray());
+                    unit.CreatedTemplate?.Title ?? unit.FinalTemplateName ?? $"テンプレート {unit.Sequence}"))
+                .ToArray(),
+            batch.TestSeriesName, batch.SeriesTerm, batch.SeriesRound);
 
     private static ResumableTemplateGenerationBatchSnapshot
         ToResumableSnapshot(TemplateGenerationBatchEntity batch) =>

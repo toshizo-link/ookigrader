@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "../router";
+import { DeleteSubmissionButton } from "../components/DeleteRecordButton";
 import { useSession } from "../auth/SessionContext";
 import { Icon } from "../components/Icon";
 import {
@@ -232,6 +233,8 @@ export function ResultDetailPage() {
           <>
             {canCorrect ? (
               <>
+                <DeleteSubmissionButton id={submissionId} target={`${data.testTitle}・${student.displayName}`}
+                  revision={data.submissionRevision} onDeleted={() => navigate("/reports", { replace: true })} />
                 <Link
                   className="button button--secondary button--medium"
                   to={`/submissions/${encodeURIComponent(submissionId)}/grading`}

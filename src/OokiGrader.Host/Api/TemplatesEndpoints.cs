@@ -91,6 +91,8 @@ public static partial class TemplatesEndpoints
         group.MapGet("/", ListTemplates).RequireRateLimiting("search");
         group.MapPost("/", CreateTemplate)
             .RequireAuthorization("teacher");
+        group.MapGet("/series", ListTemplateSeries);
+        group.MapPut("/{templateId}/metadata", UpdateTemplateMetadata);
         group.MapGet("/{templateId}", GetTemplate);
         group.MapPut("/{templateId}/pass-criteria", UpdateTemplatePassCriteria)
             .RequireAuthorization("teacher");
@@ -181,6 +183,7 @@ public static partial class TemplatesEndpoints
         string? course,
         string? grade,
         string? testType,
+        string? testSeriesName,
         string? sort,
         bool? includeFacets,
         string? cursor,
@@ -227,6 +230,7 @@ public static partial class TemplatesEndpoints
                     && EF.Functions.Like(template.Subject, pattern, "\\"))
                 || (template.Category != null
                     && EF.Functions.Like(template.Category, pattern, "\\"))
+                || (template.TestSeriesName != null && EF.Functions.Like(template.TestSeriesName, pattern, "\\"))
                 || (template.Course != null
                     && EF.Functions.Like(template.Course, pattern, "\\"))
                 || (template.GradeLabel != null
@@ -280,6 +284,14 @@ public static partial class TemplatesEndpoints
                 out filterError))
         {
             return filterError!;
+        }
+
+        var seriesName = TemplateSeries.NormalizeName(testSeriesName);
+        if (seriesName is not null)
+        {
+            if (TemplateSeries.Validate(seriesName, null, null) is { } error)
+                return ListQuery.Invalid(context, error);
+            query = query.Where(template => template.TestSeriesName == seriesName);
         }
 
         if (normalizedSubject is not null)
@@ -350,6 +362,7 @@ public static partial class TemplatesEndpoints
             _ => "-subject,id",
         };
         var filterBinding = CursorPagination.Bind(
+            ("testSeriesName", seriesName),
             ("category", normalizedCategory),
             ("course", normalizedCourse),
             ("grade", normalizedGrade),
@@ -599,6 +612,9 @@ public static partial class TemplatesEndpoints
             Id = UlidId.New(now),
             Title = request.Title!.Trim(),
             Subject = TrimOrNull(request.Subject),
+            TestSeriesName = TemplateSeries.NormalizeName(request.TestSeriesName),
+            SeriesTerm = request.SeriesTerm,
+            SeriesRound = request.SeriesRound,
             Category = TrimOrNull(request.Category),
             Course = TrimOrNull(request.Course),
             GradeLabel = TrimOrNull(request.GradeLabel),
@@ -648,6 +664,63 @@ public static partial class TemplatesEndpoints
 
         ApiHelpers.SetRevisionEtag(context.Response, template.Revision);
         return Results.Ok(ToTemplateSummary(template));
+    }
+
+    private static async Task<IResult> ListTemplateSeries(OokiGraderDbContext db, CancellationToken cancellationToken)
+    {
+        var names = await db.TestTemplates.Where(t => t.TestSeriesName != null)
+            .Select(t => t.TestSeriesName!)
+            .Union(db.TemplateGenerationBatches.Where(b => b.TestSeriesName != null
+                && b.Status != TemplateGenerationBatchStatus.Cancelled && b.Status != TemplateGenerationBatchStatus.Completed)
+                .Select(b => b.TestSeriesName!))
+            .OrderBy(name => name).ToArrayAsync(cancellationToken);
+        return Results.Ok(names);
+    }
+
+    private static async Task<IResult> UpdateTemplateMetadata(
+        string templateId, [FromBody] UpdateTemplateMetadataRequest request,
+        HttpContext context, ClaimsPrincipal principal, OokiGraderDbContext db,
+        TimeProvider timeProvider, CancellationToken cancellationToken)
+    {
+        var errors = ValidateTemplateMetadata(request);
+        if (errors.Count > 0)
+            return ValidationProblem(context, "TEMPLATE_INVALID", "ひな形の情報を確認してください", errors);
+        if (!ApiHelpers.TryReadExpectedRevision(context.Request, request.Revision, out var expected))
+            return RevisionRequired(context);
+        var template = await db.TestTemplates.SingleOrDefaultAsync(t => t.Id == templateId, cancellationToken);
+        if (template is null) return Results.NotFound();
+        if (template.State == "archived") return Archived(context);
+        if (template.Revision != expected) return Stale(context, template.Revision);
+
+        var title = request.Title!.Trim();
+        if (template.Title != title)
+        {
+            template.TitleEditedByTeacher = true;
+            template.Title = title;
+        }
+        template.Subject = TrimOrNull(request.Subject);
+        template.Category = TrimOrNull(request.Category);
+        template.Course = TrimOrNull(request.Course);
+        template.GradeLabel = TrimOrNull(request.GradeLabel);
+        template.TestSeriesName = TemplateSeries.NormalizeName(request.TestSeriesName);
+        template.SeriesTerm = request.SeriesTerm;
+        template.SeriesRound = request.SeriesRound;
+        if (db.Entry(template).State == EntityState.Modified)
+        {
+            AddAudit(db, timeProvider.GetUtcNow(), principal, context, "template.metadata_updated", "template", template.Id, new { });
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                var current = await db.TestTemplates.Where(t => t.Id == templateId).Select(t => (long?)t.Revision).SingleOrDefaultAsync(cancellationToken);
+                return Stale(context, current ?? template.Revision);
+            }
+        }
+        ApiHelpers.SetRevisionEtag(context.Response, template.Revision);
+        return Results.Ok(new { template.Id, template.Title, template.Subject, template.Category, template.Course, template.GradeLabel,
+            template.TestSeriesName, template.SeriesTerm, template.SeriesRound, template.Revision });
     }
 
     private sealed record TemplatePassCriteriaBody(int? MaximumMistakesToPass, long? Revision);
@@ -3203,7 +3276,10 @@ public static partial class TemplatesEndpoints
             template.UpdatedAt,
             template.Revision,
             template.MaximumMistakesToPass,
-            preferredVersion?.CorrectnessOnly == true);
+            preferredVersion?.CorrectnessOnly == true,
+            template.TestSeriesName,
+            template.SeriesTerm,
+            template.SeriesRound);
     }
 
     private static TemplateVersionResponse ToVersionDetail(
@@ -5337,8 +5413,7 @@ public static partial class TemplatesEndpoints
         }
     }
 
-    private static List<object> ValidateTemplateRequest(
-        CreateTemplateApiRequest request)
+    private static List<object> ValidateTemplateMetadata(TemplateMetadataRequest request)
     {
         var errors = new List<object>();
         AddRequired(errors, "title", request.Title, 500);
@@ -5346,6 +5421,14 @@ public static partial class TemplatesEndpoints
         AddOptionalLength(errors, "category", request.Category, 300);
         AddOptionalLength(errors, "course", request.Course, 300);
         AddOptionalLength(errors, "gradeLabel", request.GradeLabel, 200);
+        if (TemplateSeries.Validate(request.TestSeriesName, request.SeriesTerm, request.SeriesRound) is { } seriesError)
+            errors.Add(FieldError("testSeriesName", "INVALID", seriesError));
+        return errors;
+    }
+
+    private static List<object> ValidateTemplateRequest(CreateTemplateApiRequest request)
+    {
+        var errors = ValidateTemplateMetadata(request);
         AddOptionalLength(errors, "notes", request.Notes, 4000);
         if (request.DefaultPointsMilli is null or <= 0)
         {
@@ -5943,7 +6026,7 @@ public static partial class TemplatesEndpoints
     private static bool IsReplaceableMetadataField(string? value) =>
         value is "title" or "subject" or "category" or "gradeLabel" or "course";
 
-    private sealed record CreateTemplateApiRequest
+    private record TemplateMetadataRequest
     {
         public string? Title { get; init; }
 
@@ -5955,8 +6038,19 @@ public static partial class TemplatesEndpoints
 
         public string? Course { get; init; }
 
-        public string? Notes { get; init; }
+        public string? TestSeriesName { get; init; }
+        public string? SeriesTerm { get; init; }
+        public int? SeriesRound { get; init; }
+    }
 
+    private sealed record UpdateTemplateMetadataRequest : TemplateMetadataRequest
+    {
+        public long? Revision { get; init; }
+    }
+
+    private sealed record CreateTemplateApiRequest : TemplateMetadataRequest
+    {
+        public string? Notes { get; init; }
         public long? DefaultPointsMilli { get; init; }
     }
 
@@ -6156,7 +6250,10 @@ public static partial class TemplatesEndpoints
         DateTimeOffset UpdatedAt,
         long Revision,
         int? MaximumMistakesToPass,
-        bool CorrectnessOnly);
+        bool CorrectnessOnly,
+        string? TestSeriesName,
+        string? SeriesTerm,
+        int? SeriesRound);
 
     private sealed record TemplateVersionResponse(
         string Id,

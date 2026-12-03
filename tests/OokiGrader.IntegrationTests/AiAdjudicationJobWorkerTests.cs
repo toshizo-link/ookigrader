@@ -24,7 +24,7 @@ public sealed class AiAdjudicationJobWorkerTests
     [Fact]
     public async Task UpgradeRetiresOutstandingChecksWithoutLosingCompletedGradesOrDoubleCountingUsage()
     {
-        await using var fixture = await AdjudicationFixture.CreateAsync(usePreviousSchema: true);
+        await using var fixture = await AdjudicationFixture.CreateAsync(useMigrations: true);
         var seeded = await fixture.SeedAsync();
         Assert.True(await fixture.Worker.ProcessNextAsync());
         await using var db = await fixture.CreateDbContextAsync();
@@ -62,6 +62,8 @@ public sealed class AiAdjudicationJobWorkerTests
         }
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
+        // Seed with the current EF model, then reproduce the schema of the host being upgraded.
+        await db.GetService<IMigrator>().MigrateAsync("20261125000100_0033_ProviderManagedBatchOutput");
         await db.Database.MigrateAsync();
         var retired = await db.AiRequests.Where(item => item.Id != completed.Id)
             .Join(db.AiBudgetReservations, request => request.Id, reservation => reservation.AiRequestId,
@@ -491,7 +493,7 @@ public sealed class AiAdjudicationJobWorkerTests
 
         public static async Task<AdjudicationFixture> CreateAsync(
             Func<AiProviderRequest, AiProviderResponse>? responseFactory = null,
-            bool usePreviousSchema = false)
+            bool useMigrations = false)
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
@@ -530,8 +532,8 @@ public sealed class AiAdjudicationJobWorkerTests
                 await using var db = await serviceProvider
                     .GetRequiredService<IDbContextFactory<OokiGraderDbContext>>()
                     .CreateDbContextAsync();
-                if (usePreviousSchema)
-                    await db.GetService<IMigrator>().MigrateAsync("20261125000100_0033_ProviderManagedBatchOutput");
+                if (useMigrations)
+                    await db.Database.MigrateAsync();
                 else
                     await db.Database.EnsureCreatedAsync();
                 return new AdjudicationFixture(

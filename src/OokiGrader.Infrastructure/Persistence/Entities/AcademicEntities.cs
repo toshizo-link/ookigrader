@@ -45,6 +45,10 @@ public sealed class StudentAliasEntity
 
 public sealed class TestTemplateEntity : IRevisionedEntity, IUpdatedEntity
 {
+    public string? TestSeriesName { get; set; }
+    public string? SeriesTerm { get; set; }
+    public int? SeriesRound { get; set; }
+    public bool TitleEditedByTeacher { get; set; }
     public string Id { get; set; } = string.Empty;
     public string Title { get; set; } = string.Empty;
     public string? Subject { get; set; }
@@ -110,6 +114,9 @@ public sealed class TemplateVersionEntity : IRevisionedEntity, IUpdatedEntity
 /// </summary>
 public sealed class TemplateGenerationBatchEntity : IRevisionedEntity, IUpdatedEntity
 {
+    public string? TestSeriesName { get; set; }
+    public string? SeriesTerm { get; set; }
+    public int? SeriesRound { get; set; }
     public string Id { get; set; } = string.Empty;
     public TemplateGenerationBatchStatus Status { get; set; } =
         TemplateGenerationBatchStatus.Draft;
@@ -388,6 +395,7 @@ public sealed class UploadSessionEntity : IRevisionedEntity, IUpdatedEntity
 
 public sealed class SubmissionEntity : IRevisionedEntity, IUpdatedEntity
 {
+    public const string TeacherDeletionReason = "teacher_deleted";
     public string Id { get; set; } = string.Empty;
     public string TestSessionId { get; set; } = string.Empty;
     public string State { get; set; } = "uploading";

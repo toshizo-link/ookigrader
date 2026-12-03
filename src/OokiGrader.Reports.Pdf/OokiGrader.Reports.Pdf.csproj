@@ -13,7 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Assets/Fonts/NotoSansJP[wght].ttf"
+    <EmbeddedResource Include="Assets/Fonts/NotoSansJP-Regular.ttf"
                       LogicalName="OokiGrader.Reports.Pdf.Assets.NotoSansJP.ttf" />
     <EmbeddedResource Include="Assets/Fonts/OFL.txt"
                       LogicalName="OokiGrader.Reports.Pdf.Assets.NotoSansJP.OFL.txt" />

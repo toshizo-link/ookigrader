@@ -74,24 +74,7 @@ public sealed class AutomaticResultDeliveryPlanner(
             var source = await ResultReportSourceLoader.LoadAsync(db, needsExport.SubmissionId!, exportId,
                     now, includeTeacherComments: false, cancellationToken)
                 .ConfigureAwait(false);
-            if (source.OriginalPdf is null)
-            {
-                needsExport.State = "failed";
-                needsExport.LastErrorCode = "result_original_unavailable";
-                needsExport.SafeErrorDetail = "The original answer PDF is no longer available.";
-            }
-            else
-            {
-                var export = await GetOrQueueExportAsync(db, source, exportId,
-                        needsExport.ExportRecord!.CreatedByStaffUserId, now, cancellationToken)
-                    .ConfigureAwait(false);
-                BindExport(needsExport, export, source);
-                needsExport.LastDryRunAt = null;
-                needsExport.LastErrorCode = null;
-                needsExport.SafeErrorDetail = null;
-            }
-
-            needsExport.UpdatedAt = now;
+            await RefreshAttachmentAsync(db, needsExport, source, now, cancellationToken).ConfigureAwait(false);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return true;
@@ -185,6 +168,25 @@ public sealed class AutomaticResultDeliveryPlanner(
         return false;
     }
 
+    internal static async Task RefreshAttachmentAsync(OokiGraderDbContext db, GuardianDeliveryEntity delivery,
+        ResultReportSource source, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        delivery.UpdatedAt = now;
+        if (source.OriginalPdf is null)
+        {
+            delivery.State = "failed";
+            delivery.LastErrorCode = "result_original_unavailable";
+            delivery.SafeErrorDetail = "The original answer PDF is no longer available.";
+            return;
+        }
+        var export = await GetOrQueueExportAsync(db, source, source.Document.ReportId,
+            delivery.ExportRecord!.CreatedByStaffUserId, now, cancellationToken).ConfigureAwait(false);
+        BindExport(delivery, export, source);
+        delivery.LastDryRunAt = null;
+        delivery.LastErrorCode = null;
+        delivery.SafeErrorDetail = null;
+    }
+
     private static void BindExport(GuardianDeliveryEntity delivery, ExportRecordEntity export, ResultReportSource source)
     {
         delivery.ExportRecord = export;
@@ -212,6 +214,9 @@ public sealed class AutomaticResultDeliveryPlanner(
             .ConfigureAwait(false);
         if (existing is not null)
         {
+            // The exceptional case of unchanged PDF bytes but changed underlying attempts
+            // can reuse the original attachment (for example, two equivalent corrections).
+            existing.SeriesHistoryFingerprint = source.SeriesHistoryFingerprint;
             return existing;
         }
 
@@ -235,6 +240,7 @@ public sealed class AutomaticResultDeliveryPlanner(
             Type = "result_pdf",
             RendererVersion = ResultPdfRenderer.CurrentRendererVersion,
             SourceHash = source.SourceHash,
+            SeriesHistoryFingerprint = source.SeriesHistoryFingerprint,
             BackgroundJobId = jobId,
             State = "queued",
             CreatedByStaffUserId = actorId,
