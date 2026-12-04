@@ -31,11 +31,11 @@ jobs:
           $api='https://api.github.com/repos/toshizo-link/ookigrader'
           $auth=@{ Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json' }
           $draft=Invoke-RestMethod "$api/releases/468750760" -Headers $auth
-          if (!$draft.draft -or $draft.tag_name -ne 'v1.0.0' -or $draft.target_commitish -ne '9b7d36cddbbf272ef624e33831a2a76050d1102b') { throw 'Unexpected release candidate' }
+          if (!$draft.draft -or $draft.tag_name -ne 'v1.0.0' -or $draft.target_commitish -ne '3d137fc4706e966de3c005a189bcf7594d3da53f') { throw 'Unexpected release candidate' }
           $deadline=[DateTime]::UtcNow.AddMinutes(12)
           do {
             $assets=Invoke-RestMethod "$api/releases/468750760/assets" -Headers $auth
-            $file=$assets | Where-Object { $_.name -eq 'OokiGrader-1.0.0-Windows-Host-Update.zip' -and $_.state -eq 'uploaded' }
+            $file=$assets | Where-Object { $_.name -eq 'OokiGrader-1.0.0-Windows-Host-Update.zip' -and $_.state -eq 'uploaded' -and $_.digest -ne 'sha256:1086d46e253af3b2d1f72144039c3095aae1e0e5c86c7c465cd5b271893bd260' }
             if (!$file) { Start-Sleep -Seconds 10 }
           } until ($file -or [DateTime]::UtcNow -gt $deadline)
           if (!$file) { throw 'Candidate upload did not finish' }
