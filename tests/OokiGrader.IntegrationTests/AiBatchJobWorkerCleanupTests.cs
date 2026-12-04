@@ -195,10 +195,14 @@ public sealed partial class AiBatchJobWorkerTests
     public async Task CleanupConstraintUpgradeAndDowngradePreserveLedgerAndOutputReference()
     {
         const string previous = "20261125000000_0032_SessionGradingMode";
-        await using var fixture = await BatchFixture.CreateAsync(migration: previous);
+        await using var fixture = await BatchFixture.CreateAsync(useMigrations: true);
         await CompleteRemotePollAsync(fixture);
         await using var db = fixture.CreateDbContext();
         var migrator = db.GetService<IMigrator>();
+        // Run today's worker on its own schema, then stage the completed ledger on the historical schema.
+        await migrator.MigrateAsync(previous);
+        Assert.Equal(previous, (await db.Database.GetAppliedMigrationsAsync()).Last());
+        var usageId = await db.AiUsage.Select(item => item.Id).SingleAsync();
         await migrator.MigrateAsync();
         var batch = await db.AiBatches.SingleAsync();
         batch.CleanupState = "provider_managed_output";
@@ -211,7 +215,7 @@ public sealed partial class AiBatchJobWorkerTests
         Assert.Equal("files/output-1", preserved.ProviderOutputFileName);
         Assert.Equal(GeminiBatchClient.FileIdLengthError, preserved.SafeErrorDetail);
         Assert.Equal(preserved.Id, (await db.AiBatchRequests.SingleAsync()).AiBatchId);
-        Assert.Single(await db.AiUsage.ToListAsync());
+        Assert.Equal(usageId, await db.AiUsage.Select(item => item.Id).SingleAsync());
         await using var check = db.Database.GetDbConnection().CreateCommand();
         check.CommandText = "PRAGMA foreign_key_check";
         Assert.Null(await check.ExecuteScalarAsync());

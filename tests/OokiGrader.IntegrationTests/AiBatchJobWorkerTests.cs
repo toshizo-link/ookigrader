@@ -2,8 +2,6 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using OokiGrader.Ai.Abstractions;
@@ -858,7 +856,7 @@ public sealed partial class AiBatchJobWorkerTests
             int aggregationRequestCount = 1,
             TimeSpan? maximumAggregationWait = null,
             bool compact = false,
-            string? migration = null,
+            bool useMigrations = false,
             string thinkingLevel = "low")
         {
             var connection = new SqliteConnection("Data Source=:memory:");
@@ -877,13 +875,13 @@ public sealed partial class AiBatchJobWorkerTests
             var factory = new DbContextFactory(options);
             await using (var db = factory.CreateDbContext())
             {
-                if (migration is null)
+                if (useMigrations)
                 {
-                    await db.Database.EnsureCreatedAsync();
+                    await db.Database.MigrateAsync();
                 }
                 else
                 {
-                    await db.GetService<IMigrator>().MigrateAsync(migration);
+                    await db.Database.EnsureCreatedAsync();
                 }
             }
 
