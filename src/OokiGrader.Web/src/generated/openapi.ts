@@ -1811,7 +1811,7 @@ export type paths = {
             };
             readonly requestBody: {
                 readonly content: {
-                    readonly "application/json": components["schemas"]["SeriesNameRequest"];
+                    readonly "application/json": components["schemas"]["SeriesSettingsRequest"];
                 };
             };
             readonly responses: {
@@ -1849,7 +1849,7 @@ export type paths = {
             };
             readonly requestBody: {
                 readonly content: {
-                    readonly "application/json": components["schemas"]["SeriesNameRequest"];
+                    readonly "application/json": components["schemas"]["SeriesSettingsRequest"];
                 };
             };
             readonly responses: {
@@ -6106,6 +6106,7 @@ export type components = {
             readonly seriesRound?: null | number | string;
             /** @default false */
             readonly requireExistingSeries: boolean;
+            readonly grade?: null | components["schemas"]["GradeLevel"];
         };
         readonly CreateTemplateVersionApiRequest: {
             readonly sourceVersionId?: null | string;
@@ -6406,10 +6407,18 @@ export type components = {
             readonly enabled: boolean;
             readonly dryRun: null | boolean;
         };
-        readonly SeriesNameRequest: {
+        readonly SeriesDefaults: {
+            readonly testType: null | components["schemas"]["TestType"];
+            readonly subject: null | string;
+            readonly gradeLabel: null | string;
+            readonly answerStyle: null | components["schemas"]["AnswerStyle"];
+            readonly correctnessOnly: null | boolean;
+        };
+        readonly SeriesSettingsRequest: {
             readonly name: null | string;
             /** Format: int64 */
             readonly revision: null | number | string;
+            readonly defaults: null | components["schemas"]["SeriesDefaults"];
         };
         readonly SiteSettingsPatch: {
             readonly schoolName: null | string;
@@ -6439,7 +6448,7 @@ export type components = {
             readonly revision: null | number | string;
         };
         /** @enum {unknown} */
-        readonly TestType: "hop" | "step" | "classPlacement" | "other";
+        readonly TestType: "hop" | "step" | "classPlacement" | "other" | null;
         readonly UpdateSessionBody: {
             readonly priority?: null | string;
             /** Format: int64 */

@@ -443,7 +443,6 @@ export function ResultDetailPage() {
               <Icon name="check" size={30} />
             </span>
             <h3>結果PDFをダウンロードできます</h3>
-            <p>日本語フォントを埋め込んだ結果PDFをダウンロードできます。</p>
           </div>
         ) : (
           <>
@@ -465,9 +464,6 @@ export function ResultDetailPage() {
                 内部の確信度・職員向けメモ
               </li>
             </ul>
-            <InlineAlert tone="info">
-              <p>作成後のPDFは、答案画像とは別の保存方針で管理されます。</p>
-            </InlineAlert>
           </>
         )}
       </Modal>

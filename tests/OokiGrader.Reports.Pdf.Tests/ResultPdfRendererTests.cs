@@ -139,6 +139,8 @@ public sealed class ResultPdfRendererTests
         Assert.Contains("上12回", text, StringComparison.Ordinal);
         Assert.Contains("下12回", text, StringComparison.Ordinal);
         Assert.Contains("××○", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("再テストは受けた順", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("空欄：記録なし", text, StringComparison.Ordinal);
         Assert.Contains("2/(2)/1", text, StringComparison.Ordinal);
         Assert.DoesNotContain("帳票ID", text, StringComparison.Ordinal);
         Assert.DoesNotContain("採点基準", text, StringComparison.Ordinal);
@@ -161,8 +163,7 @@ public sealed class ResultPdfRendererTests
         using var parsed = UglyToad.PdfPig.PdfDocument.Open(pdf.PdfBytes);
         var text = string.Concat(parsed.GetPages().SelectMany(page => page.Letters).Select(l => l.Value))
             .Replace(" ", "", StringComparison.Ordinal);
-        var legendCount = text.Split("×不合格").Length - 1;
-        Assert.Equal(190, text.Count(c => c == '×') - legendCount);
+        Assert.Equal(190, text.Count(c => c == '×'));
         Assert.Contains("判定なし", text, StringComparison.Ordinal);
     }
 

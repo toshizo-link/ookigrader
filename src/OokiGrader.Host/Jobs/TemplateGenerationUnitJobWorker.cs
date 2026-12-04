@@ -1751,7 +1751,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         var resolution = GradeResolutionService.Resolve(
             filename,
             paper,
-            userSelection: null);
+            userSelection: unit.GradeConfirmedByUser ? unit.ResolvedGrade : null);
         unit.ResolvedGrade = resolution.Grade;
         unit.GradeEvidence = resolution.Evidence;
         if (!resolution.IsResolved && resolution.ErrorCode is not null)

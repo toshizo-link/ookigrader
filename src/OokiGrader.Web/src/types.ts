@@ -584,6 +584,7 @@ export interface ResumableTemplateGenerationBatchList {
 }
 
 export interface CreateTemplateGenerationBatchRequest extends TemplateSeriesMetadata {
+  grade?: Exclude<TemplateGenerationGradeLevel, "unknown">;
   requireExistingSeries?: boolean;
   correctnessOnly?: boolean;
   sourceId: string;

@@ -344,6 +344,10 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
             builder.HasKey(series => series.Id);
             ConfigureUlid(builder, series => series.Id);
             builder.Property(series => series.Name).HasMaxLength(200);
+            builder.Property(series => series.DefaultTestType).HasConversion<string>().HasMaxLength(32);
+            builder.Property(series => series.DefaultSubject).HasMaxLength(32);
+            builder.Property(series => series.DefaultGradeLabel).HasMaxLength(32);
+            builder.Property(series => series.DefaultAnswerStyle).HasConversion<string>().HasMaxLength(32);
             builder.HasIndex(series => series.Name).IsUnique().HasDatabaseName("ux_template_series_name");
             ConfigureRevision(builder);
         });

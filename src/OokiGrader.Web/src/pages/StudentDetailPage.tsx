@@ -416,7 +416,6 @@ function ProfileTab({
       <aside>
         <Card className="action-card">
           <h2>生徒情報の管理</h2>
-          <p>照合に使う情報や在籍状態を変更できます。</p>
           {canEdit ? (
             <>
               <Button variant="secondary" leadingIcon="edit" onClick={onEdit}>
@@ -785,7 +784,6 @@ function ResultsTab({ studentId }: { studentId: string }) {
       <div className="card__header">
         <div>
           <h2>確定済みのテスト結果</h2>
-          <p>新しい実施日から順に表示しています。</p>
         </div>
       </div>
       {results.status === "loading" ? (

@@ -395,7 +395,6 @@ export function SessionDetailPage() {
         <div className="card__header">
           <div>
             <h2>答案の処理状況</h2>
-            <p>問題のある答案はまとめて絞り込めます。</p>
           </div>
           <div className="button-row">
             {submissions.data ? (

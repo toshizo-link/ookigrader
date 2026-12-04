@@ -234,7 +234,6 @@ export function TemplatesPage() {
       <PageHeader
         eyebrow="採点基準"
         title="テストひな形"
-        description="問題用紙と採点基準を版ごとに管理します。"
         actions={<>
           <Button variant="secondary" onClick={() => setManagingSeries(true)}>テストタイプを管理</Button>
           {generationEnabled ? (

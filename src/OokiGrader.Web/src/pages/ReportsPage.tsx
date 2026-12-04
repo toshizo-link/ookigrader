@@ -598,7 +598,6 @@ export function ReportsPage() {
     <div className="page reports-page">
       <PageHeader
         title="採点結果・PDF"
-        description="確定した採点結果や合否表を確認し、生徒ごとの結果PDFをまとめて出力できます。"
       />
       {exportStatus && (!bulkExportId || exportStatus.id === bulkExportId) ? (
         <InlineAlert

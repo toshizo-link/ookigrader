@@ -48,7 +48,8 @@ public sealed record CreateTemplateGenerationBatchCommand(
     string? TestSeriesName = null,
     string? SeriesTerm = null,
     int? SeriesRound = null,
-    bool RequireExistingSeries = false);
+    bool RequireExistingSeries = false,
+    GradeLevel? Grade = null);
 
 public sealed record GenerateTemplateGenerationBatchCommand(
     string BatchId,
@@ -169,6 +170,7 @@ public sealed class TemplateGenerationBatchService
 
     private static readonly HashSet<string> SupportedSubjects =
         ["算数", "国語", "理科", "社会"];
+    internal static bool IsSupportedSubject(string subject) => SupportedSubjects.Contains(subject);
     private static readonly JsonSerializerOptions CanonicalJsonOptions = new(
         JsonSerializerDefaults.Web)
     {
@@ -225,7 +227,10 @@ public sealed class TemplateGenerationBatchService
         if (TemplateSeries.Validate(command.TestSeriesName, command.SeriesTerm, command.SeriesRound) is { } seriesError)
             throw Invalid("TEMPLATE_SERIES_INVALID", "テストタイプを確認してください", seriesError);
 
-        if (!SupportedSubjects.Contains(command.Subject))
+        if (command.Grade is < GradeLevel.Grade1 or > GradeLevel.Grade6)
+            throw Invalid("GRADE_INVALID", "学年を確認してください", "1年生から6年生までの学年を選択してください。");
+
+        if (!IsSupportedSubject(command.Subject))
         {
             throw Invalid(
                 "SUBJECT_INVALID",
@@ -353,7 +358,8 @@ public sealed class TemplateGenerationBatchService
             command.Subject,
             command.AnswerStyle,
             promptSystem,
-            command.CorrectnessOnly);
+            command.CorrectnessOnly,
+            command.Grade);
         var batch = new TemplateGenerationBatchEntity
         {
             Id = batchId,
@@ -378,7 +384,7 @@ public sealed class TemplateGenerationBatchService
         };
         _db.TemplateGenerationBatches.Add(batch);
 
-        var warningJson = filenameGrade.ErrorCode is null
+        var warningJson = command.Grade.HasValue || filenameGrade.ErrorCode is null
             ? "[]"
             : JsonSerializer.Serialize(
                 new[]
@@ -434,11 +440,11 @@ public sealed class TemplateGenerationBatchService
                 AppliedRotationsJson = "[]",
                 FilenameGrade = resolvedFilenameGrade,
                 PaperGrade = GradeLevel.Unknown,
-                ResolvedGrade = resolvedFilenameGrade,
-                GradeEvidence = resolvedFilenameGrade == GradeLevel.Unknown
+                ResolvedGrade = command.Grade ?? resolvedFilenameGrade,
+                GradeEvidence = command.Grade.HasValue ? GradeEvidence.User : resolvedFilenameGrade == GradeLevel.Unknown
                     ? GradeEvidence.None
                     : GradeEvidence.FileName,
-                GradeConfirmedByUser = false,
+                GradeConfirmedByUser = command.Grade.HasValue,
                 WarningsJson = warningJson,
                 CreatedAt = now,
                 UpdatedAt = now,
@@ -987,7 +993,8 @@ public sealed class TemplateGenerationBatchService
         string subject,
         AnswerStyle? answerStyle,
         TemplatePromptSystem promptSystem,
-        bool correctnessOnly)
+        bool correctnessOnly,
+        GradeLevel? grade)
     {
         var canonical = JsonSerializer.Serialize(
             new
@@ -1001,6 +1008,7 @@ public sealed class TemplateGenerationBatchService
                 answerStyle,
                 promptSystem,
                 correctnessOnly = correctnessOnly ? true : (bool?)null,
+                grade,
                 splitPolicyVersion =
                     TemplateGenerationProfile.CurrentSplitPolicyVersion,
             },

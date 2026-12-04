@@ -47,6 +47,11 @@ public sealed class TemplateSeriesEntity : IRevisionedEntity
 {
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    public TestType? DefaultTestType { get; set; }
+    public string? DefaultSubject { get; set; }
+    public string? DefaultGradeLabel { get; set; }
+    public AnswerStyle? DefaultAnswerStyle { get; set; }
+    public bool? DefaultCorrectnessOnly { get; set; }
     public long Revision { get; set; } = 1;
 }
 

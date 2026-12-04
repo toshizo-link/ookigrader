@@ -10,50 +10,77 @@ namespace OokiGrader.Host.Api;
 
 public static partial class TemplatesEndpoints
 {
-    private sealed record SeriesNameRequest(string? Name, long? Revision);
-    private sealed record SeriesSummary(string Id, string Name, long Revision, int TemplateCount);
+    private sealed record SeriesSettingsRequest(string? Name, long? Revision, SeriesDefaults? Defaults);
+    private sealed record SeriesDefaults(TestType? TestType, string? Subject, string? GradeLabel,
+        AnswerStyle? AnswerStyle, bool? CorrectnessOnly)
+    {
+        public static SeriesDefaults From(TemplateSeriesEntity series) => new(series.DefaultTestType,
+            series.DefaultSubject, series.DefaultGradeLabel, series.DefaultAnswerStyle, series.DefaultCorrectnessOnly);
+
+        public SeriesDefaults Normalize() => this with { Subject = TrimOrNull(Subject), GradeLabel = TrimOrNull(GradeLabel) };
+
+        public void ApplyTo(TemplateSeriesEntity series)
+        {
+            series.DefaultTestType = TestType;
+            series.DefaultSubject = Subject;
+            series.DefaultGradeLabel = GradeLabel;
+            series.DefaultAnswerStyle = AnswerStyle;
+            series.DefaultCorrectnessOnly = CorrectnessOnly;
+        }
+    }
+
+    private sealed record SeriesSummary(string Id, string Name, long Revision, int TemplateCount,
+        TestType? DefaultTestType, string? DefaultSubject, string? DefaultGradeLabel, AnswerStyle? DefaultAnswerStyle,
+        bool? DefaultCorrectnessOnly)
+    {
+        public static SeriesSummary From(TemplateSeriesEntity series, int count) => new(series.Id, series.Name,
+            series.Revision, count, series.DefaultTestType, series.DefaultSubject, series.DefaultGradeLabel,
+            series.DefaultAnswerStyle, series.DefaultCorrectnessOnly);
+    }
 
     private static async Task<IResult> GetSeriesCatalog(OokiGraderDbContext db, CancellationToken token)
     {
         var items = await db.TemplateSeriesCatalog.AsNoTracking().OrderBy(s => s.Name)
-            .Select(s => new SeriesSummary(s.Id, s.Name, s.Revision,
-                db.TestTemplates.Count(t => t.TestSeriesName == s.Name)))
+            .Select(s => SeriesSummary.From(s, db.TestTemplates.Count(t => t.TestSeriesName == s.Name)))
             .ToListAsync(token);
         return Results.Ok(new { items });
     }
 
-    private static async Task<IResult> CreateSeries([FromBody] SeriesNameRequest request,
+    private static async Task<IResult> CreateSeries([FromBody] SeriesSettingsRequest request,
         HttpContext context, OokiGraderDbContext db, TimeProvider clock, CancellationToken token)
     {
         var name = TemplateSeries.NormalizeName(request.Name);
-        if (ValidateSeriesName(context, name) is { } error) return error;
+        var defaults = request.Defaults?.Normalize();
+        if (ValidateSeries(context, name, defaults) is { } error) return error;
         await using var transaction = await db.Database.BeginTransactionAsync(token);
         if (await db.TemplateSeriesCatalog.AnyAsync(s => s.Name == name, token))
             return DuplicateSeriesName(context);
         var now = clock.GetUtcNow();
         var series = new TemplateSeriesEntity { Id = UlidId.New(now), Name = name! };
+        defaults?.ApplyTo(series);
         db.TemplateSeriesCatalog.Add(series);
         AddAudit(db, now, context.User, context, "template_series.created", "template_series", series.Id);
         await db.SaveChangesAsync(token);
         await transaction.CommitAsync(token);
         ApiHelpers.SetRevisionEtag(context.Response, series.Revision);
         return Results.Created($"/api/v1/templates/series/catalog/{series.Id}",
-            new SeriesSummary(series.Id, series.Name, series.Revision, 0));
+            SeriesSummary.From(series, 0));
     }
 
-    private static Task<IResult> RenameSeries(string seriesId, [FromBody] SeriesNameRequest request,
+    private static Task<IResult> UpdateSeries(string seriesId, [FromBody] SeriesSettingsRequest request,
         HttpContext context, OokiGraderDbContext db, TimeProvider clock, CancellationToken token)
     {
         var name = TemplateSeries.NormalizeName(request.Name);
-        if (ValidateSeriesName(context, name) is { } error) return Task.FromResult(error);
-        return ChangeSeries(seriesId, name, request.Revision, context, db, clock, token);
+        var defaults = request.Defaults?.Normalize();
+        if (ValidateSeries(context, name, defaults) is { } error) return Task.FromResult(error);
+        return ChangeSeries(seriesId, name, defaults, request.Revision, context, db, clock, token);
     }
 
     private static Task<IResult> DeleteSeries(string seriesId,
         HttpContext context, OokiGraderDbContext db, TimeProvider clock, CancellationToken token) =>
-        ChangeSeries(seriesId, null, null, context, db, clock, token);
+        ChangeSeries(seriesId, null, null, null, context, db, clock, token);
 
-    private static async Task<IResult> ChangeSeries(string id, string? newName, long? expectedRevision,
+    private static async Task<IResult> ChangeSeries(string id, string? newName, SeriesDefaults? defaults, long? expectedRevision,
         HttpContext context, OokiGraderDbContext db, TimeProvider clock, CancellationToken token)
     {
         if (!ApiHelpers.TryReadExpectedRevision(context.Request, expectedRevision, out var expected))
@@ -64,11 +91,22 @@ public static partial class TemplatesEndpoints
         if (series.Revision != expected) return Stale(context, series.Revision);
         var previousName = series.Name;
         var templates = db.TestTemplates.Where(t => t.TestSeriesName == previousName);
+        var now = clock.GetUtcNow();
         if (newName == previousName)
-            return Results.Ok(new SeriesSummary(id, previousName, series.Revision, await templates.CountAsync(token)));
+        {
+            if (defaults is not null && defaults != SeriesDefaults.From(series))
+            {
+                defaults.ApplyTo(series);
+                AddAudit(db, now, context.User, context, "template_series.updated", "template_series", id);
+                await db.SaveChangesAsync(token);
+            }
+            var summary = SeriesSummary.From(series, await templates.CountAsync(token));
+            await transaction.CommitAsync(token);
+            ApiHelpers.SetRevisionEtag(context.Response, series.Revision);
+            return Results.Ok(summary);
+        }
         if (newName is not null && await db.TemplateSeriesCatalog.AnyAsync(s => s.Name == newName, token))
             return DuplicateSeriesName(context);
-        var now = clock.GetUtcNow();
         var count = await templates.ExecuteUpdateAsync(set => set
             .SetProperty(t => t.TestSeriesName, newName)
             .SetProperty(t => t.SeriesRound, t => newName == null ? null : t.SeriesRound)
@@ -85,19 +123,32 @@ public static partial class TemplatesEndpoints
         if (newName is null)
             db.TemplateSeriesCatalog.Remove(series);
         else
+        {
             series.Name = newName;
+            defaults?.ApplyTo(series);
+        }
         AddAudit(db, now, context.User, context, newName is null ? "template_series.deleted" : "template_series.renamed", "template_series", id);
         await db.SaveChangesAsync(token);
         await transaction.CommitAsync(token);
         if (newName is null) return Results.NoContent();
         ApiHelpers.SetRevisionEtag(context.Response, series.Revision);
-        return Results.Ok(new SeriesSummary(id, newName, series.Revision, count));
+        return Results.Ok(SeriesSummary.From(series, count));
     }
 
-    private static IResult? ValidateSeriesName(HttpContext context, string? name)
+    private static IResult? ValidateSeries(HttpContext context, string? name, SeriesDefaults? defaults)
     {
         var error = name is null ? "テストタイプの名前を入力してください。" : TemplateSeries.Validate(name, null, null);
-        return error is null ? null : ApiHelpers.Problem(context, 422, "SERIES_NAME_INVALID", "名前を確認してください", error);
+        if (error is not null) return ApiHelpers.Problem(context, 422, "SERIES_NAME_INVALID", "名前を確認してください", error);
+        error = defaults switch
+        {
+            { TestType: { } type } when !Enum.IsDefined(type) => "問題用紙の形式を選び直してください。",
+            { Subject: { } subject } when !TemplateGenerationBatchService.IsSupportedSubject(subject) => "教科は算数、国語、理科、社会から選んでください。",
+            { GradeLabel: { } grade } when grade is not [>= '1' and <= '6', '年', '生'] => "学年は1年生から6年生のいずれかを選んでください。",
+            { AnswerStyle: { } style } when !Enum.IsDefined(style) || defaults.TestType != TestType.Other =>
+                "解答形式は、問題用紙の形式が「その他」のときに「通常」か「穴埋め」を選べます。",
+            _ => null,
+        };
+        return error is null ? null : ApiHelpers.Problem(context, 422, "SERIES_DEFAULTS_INVALID", "テストタイプの設定を確認してください", error);
     }
 
     private static IResult DuplicateSeriesName(HttpContext context) => ApiHelpers.Problem(context, 409,

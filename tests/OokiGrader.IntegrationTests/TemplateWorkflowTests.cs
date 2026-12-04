@@ -41,6 +41,68 @@ public sealed class TemplateWorkflowTests
         JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task TeacherCanSaveAndClearTypeDefaultsWithoutChangingExistingTests()
+    {
+        await using var app = await TemplateTestApplication.CreateAsync();
+        const string catalog = "/api/v1/templates/series/catalog";
+        const string name = "予習シリーズ";
+        var created = await app.SendAsync(HttpMethod.Post, catalog, "teacher", new
+        {
+            name,
+            defaults = new { testType = "other", answerStyle = "fillBlank", correctnessOnly = true,
+                subject = " 理科 ", gradeLabel = "5年生" },
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var original = await ReadJsonAsync(created);
+        var path = catalog + "/" + RequiredString(original, "id");
+        var items = await ReadJsonAsync(await app.SendAsync(HttpMethod.Get, catalog, "teacher"));
+        var saved = Assert.Single(items.GetProperty("items").EnumerateArray());
+        Assert.Equal("other", RequiredString(saved, "defaultTestType"));
+        Assert.Equal("fillBlank", RequiredString(saved, "defaultAnswerStyle"));
+        Assert.True(saved.GetProperty("defaultCorrectnessOnly").GetBoolean());
+        Assert.Equal("理科", RequiredString(saved, "defaultSubject"));
+        Assert.Equal("5年生", RequiredString(saved, "defaultGradeLabel"));
+
+        var (tid, _) = await CreateTemplateAndVersionAsync(app, addBlankSource: false);
+        var templatePath = "/api/v1/templates/" + tid;
+        var attach = await app.SendAsync(HttpMethod.Put, templatePath + "/metadata", "teacher",
+            new { title = "第1回", subject = "国語", gradeLabel = "4年生", testSeriesName = name, requireExistingSeries = true },
+            RequiredEtag(await app.SendAsync(HttpMethod.Get, templatePath, "teacher")));
+        Assert.Equal(HttpStatusCode.OK, attach.StatusCode);
+        var revision = RequiredEtag(created);
+        var invalid = await app.SendAsync(HttpMethod.Put, path, "teacher",
+            new { name, defaults = new { testType = "step", answerStyle = "fillBlank" } }, revision);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        var updated = await app.SendAsync(HttpMethod.Put, path, "teacher",
+            new { name, defaults = new { testType = "step", gradeLabel = "6年生", correctnessOnly = false } }, revision);
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.NotEqual(revision, RequiredEtag(updated));
+        var template = await app.SendAsync(HttpMethod.Get, templatePath, "teacher");
+        Assert.Equal(RequiredEtag(attach), RequiredEtag(template));
+        Assert.Equal("4年生", RequiredString(await ReadJsonAsync(template), "gradeLabel"));
+
+        const string newName = "予習シリーズ 改訂版";
+        var legacyRename = await app.SendAsync(HttpMethod.Put, path, "teacher", new { name = newName }, RequiredEtag(updated));
+        var renamed = await ReadJsonAsync(legacyRename);
+        Assert.Equal("step", RequiredString(renamed, "defaultTestType"));
+        Assert.Equal("6年生", RequiredString(renamed, "defaultGradeLabel"));
+        Assert.False(renamed.GetProperty("defaultCorrectnessOnly").GetBoolean());
+        Assert.Null(OptionalString(renamed, "defaultAnswerStyle"));
+        Assert.Null(OptionalString(renamed, "defaultSubject"));
+
+        var cleared = await app.SendAsync(HttpMethod.Put, path, "teacher",
+            new { name = newName, defaults = new { gradeLabel = "", subject = " " } }, RequiredEtag(legacyRename));
+        var clear = await ReadJsonAsync(cleared);
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        Assert.Null(OptionalString(clear, "defaultTestType"));
+        Assert.Null(OptionalString(clear, "defaultGradeLabel"));
+        Assert.False(clear.TryGetProperty("defaultCorrectnessOnly", out var mode) && mode.ValueKind != JsonValueKind.Null);
+
+        static string? OptionalString(JsonElement item, string property) =>
+            item.TryGetProperty(property, out var value) ? value.GetString() : null;
+    }
+
+    [Fact]
     public async Task TeacherManagesCategoriesIndependentlyAndReclassifiesTemplatesWithoutRemovingTheirVersions()
     {
         await using var app = await TemplateTestApplication.CreateAsync();

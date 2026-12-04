@@ -25,6 +25,27 @@ namespace OokiGrader.IntegrationTests;
 public sealed partial class TemplateGenerationUnitJobWorkerTests
 {
     [Fact]
+    public async Task ExtractionPreservesTheTeachersExplicitGrade()
+    {
+        await using var fixture = await WorkerFixture.CreateAsync(ProviderAction.Extract);
+        await using (var db = await fixture.CreateDbContextAsync())
+        {
+            var unit = await db.TemplateGenerationUnits.SingleAsync();
+            unit.ResolvedGrade = GradeLevel.Grade6;
+            unit.GradeEvidence = GradeEvidence.User;
+            unit.GradeConfirmedByUser = true;
+            await db.SaveChangesAsync();
+        }
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        await using var result = await fixture.CreateDbContextAsync();
+        var extracted = await result.TemplateGenerationUnits.AsNoTracking().SingleAsync();
+        Assert.Equal(TemplateGenerationUnitStatus.Extracted, extracted.Status);
+        Assert.Equal(GradeLevel.Grade6, extracted.ResolvedGrade);
+        Assert.Equal(GradeEvidence.User, extracted.GradeEvidence);
+        Assert.DoesNotContain("GRADE_CONFLICT", extracted.WarningsJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task DenseFillBlankTemplateCommitsOneValidatedExtraction()
     {
         await using var fixture = await WorkerFixture.CreateAsync(ProviderAction.Embedded);

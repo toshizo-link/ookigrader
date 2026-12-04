@@ -1,5 +1,7 @@
-import { useState, type ChangeEvent, type DragEvent } from "react";
+import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { TemplateSeriesFields, seriesRoundLabel } from "../components/TemplateSeriesFields";
+import type { SeriesItem } from "../components/TemplateSeriesManager";
+import { GRADE_LABELS, SUBJECTS, TEST_TYPES } from "../lib/templateSeriesOptions";
 import { Icon } from "../components/Icon";
 import { Button, Card, Field, InlineAlert, PageHeader } from "../components/ui";
 import { ApiError, newIdempotencyKey, uploadFile } from "../lib/api";
@@ -16,6 +18,7 @@ import type {
   TemplateSeriesMetadata,
   TemplateGenerationAnswerStyle,
   TemplateGenerationBatch,
+  TemplateGenerationGradeLevel,
   TemplateGenerationSubject,
   TemplateGenerationTestType,
   UploadFinalizeResponse,
@@ -43,43 +46,25 @@ interface PendingBatchCancellation {
   idempotencyKey: string;
 }
 
-const TEST_TYPES: Array<{
-  value: TemplateGenerationTestType;
-  label: string;
-  description: string;
-}> = [
-  {
-    value: "hop",
-    label: "HOP",
-    description: "1ページを1件の独立したテストとして作成します。",
-  },
-  {
-    value: "step",
-    label: "STEP",
-    description: "2ページを1件とし、6ページごとに3種類を作成します。",
-  },
-  {
-    value: "classPlacement",
-    label: "クラス分けテスト",
-    description: "PDF全体を分割せず、1件のテストとして作成します。",
-  },
-  {
-    value: "other",
-    label: "その他",
-    description: "PDF全体を1件として、通常または穴埋めで作成します。",
-  },
-];
+interface GenerationSettings {
+  testType: TestTypeSelection;
+  subject: SubjectSelection;
+  gradeLabel: string;
+  answerStyle: AnswerStyleSelection;
+  correctnessOnly: boolean;
+}
 
-const SUBJECTS: TemplateGenerationSubject[] = ["算数", "国語", "理科", "社会"];
+const initialSettings: GenerationSettings = {
+  testType: "", subject: "", gradeLabel: "", answerStyle: "", correctnessOnly: false,
+};
 
 export function TemplateCreatePage() {
   const navigate = useNavigate();
   const [series, setSeries] = useState<TemplateSeriesMetadata>({});
   const [addingSeries, setAddingSeries] = useState(false);
-  const [testType, setTestType] = useState<TestTypeSelection>("");
-  const [subject, setSubject] = useState<SubjectSelection>("");
-  const [correctnessOnly, setCorrectnessOnly] = useState(false);
-  const [answerStyle, setAnswerStyle] = useState<AnswerStyleSelection>("");
+  const [settings, setSettings] = useState(initialSettings);
+  const manualSettings = useRef(initialSettings);
+  const { testType, subject, gradeLabel, answerStyle, correctnessOnly } = settings;
   const [uploaded, setUploaded] = useState<UploadedPdf>();
   const [batch, setBatch] = useState<TemplateGenerationBatch>();
   const [phase, setPhase] = useState<CreatePhase>("idle");
@@ -92,7 +77,6 @@ export function TemplateCreatePage() {
 
   const settingsValid =
     !addingSeries &&
-    (series.seriesRound == null || (Number.isInteger(series.seriesRound) && series.seriesRound >= 1 && series.seriesRound <= 999)) &&
     Boolean(testType && subject) &&
     (testType !== "other" || Boolean(answerStyle));
   const busy =
@@ -146,22 +130,25 @@ export function TemplateCreatePage() {
     }
   }
 
-  function changeTestType(value: TestTypeSelection) {
-    if (value === testType) return;
-    setTestType(value);
-    if (value !== "other") setAnswerStyle("");
+  function changeSettings(changes: Partial<GenerationSettings>) {
+    const next = { ...settings, ...changes };
+    if (next.testType !== "other") next.answerStyle = "";
+    if (!series.testSeriesName) manualSettings.current = next;
+    setSettings(next);
     invalidatePlan();
   }
 
-  function changeSubject(value: SubjectSelection) {
-    if (value === subject) return;
-    setSubject(value);
-    invalidatePlan();
-  }
-
-  function changeAnswerStyle(value: AnswerStyleSelection) {
-    if (value === answerStyle) return;
-    setAnswerStyle(value);
+  function changeSeries(next: TemplateSeriesMetadata, preset?: SeriesItem) {
+    setSeries(next);
+    const manual = manualSettings.current;
+    const format = preset?.defaultTestType ?? manual.testType;
+    setSettings({
+      testType: format,
+      subject: preset?.defaultSubject ?? manual.subject,
+      gradeLabel: preset?.defaultGradeLabel ?? manual.gradeLabel,
+      correctnessOnly: preset?.defaultCorrectnessOnly ?? manual.correctnessOnly,
+      answerStyle: format === "other" ? (preset?.defaultAnswerStyle ?? manual.answerStyle) : "",
+    });
     invalidatePlan();
   }
 
@@ -222,7 +209,8 @@ export function TemplateCreatePage() {
         testType,
         subject,
         answerStyle: testType === "other" ? answerStyle || null : null,
-        ...(series.testSeriesName ? { testSeriesName: series.testSeriesName, seriesRound: series.seriesRound, requireExistingSeries: true } : {}),
+        ...(series.testSeriesName ? { testSeriesName: series.testSeriesName, requireExistingSeries: true } : {}),
+        ...(gradeLabel && { grade: `grade${GRADE_LABELS.indexOf(gradeLabel) + 1}` as Exclude<TemplateGenerationGradeLevel, "unknown"> }),
         ...(correctnessOnly ? { correctnessOnly: true } : {}),
         ...(source.sourceRowVersion !== undefined
           ? { expectedSourceRowVersion: source.sourceRowVersion }
@@ -274,7 +262,6 @@ export function TemplateCreatePage() {
     <div className="page template-generation-page">
       <PageHeader
         title="問題用紙からひな形を作成"
-        description="問題用紙の形式と教科を先に指定し、PDFを決まったルールで分割して作成します。"
         backAction={
           <Link className="back-link" to="/templates">
             <Icon name="arrowLeft" size={17} />
@@ -315,16 +302,19 @@ export function TemplateCreatePage() {
           <span className="wizard-number">1</span>
           <div>
             <h2>テスト設定</h2>
-            <p>ここで選んだ内容を使います。PDFから自動判定はしません。</p>
           </div>
         </div>
+
+        <TemplateSeriesFields value={series} batch disabled={busy} adding={addingSeries} onAddingChange={setAddingSeries}
+          presetDefaults={{ testType: testType || null, subject: subject || null, gradeLabel: gradeLabel || null,
+            answerStyle: answerStyle || null, correctnessOnly }}
+          onChange={changeSeries} />
 
         <div className="template-settings-grid">
           <Field
             label="問題用紙の形式"
             htmlFor="template-test-type"
             required
-            hint="HOPとSTEPの分割方法は固定されています。"
           >
             <select
               id="template-test-type"
@@ -332,7 +322,7 @@ export function TemplateCreatePage() {
               value={testType}
               disabled={busy}
               onChange={(event) =>
-                changeTestType(event.target.value as TestTypeSelection)
+                changeSettings({ testType: event.target.value as TestTypeSelection })
               }
             >
               <option value="">選択してください</option>
@@ -351,7 +341,7 @@ export function TemplateCreatePage() {
               value={subject}
               disabled={busy}
               onChange={(event) =>
-                changeSubject(event.target.value as SubjectSelection)
+                changeSettings({ subject: event.target.value as SubjectSelection })
               }
             >
               <option value="">選択してください</option>
@@ -363,15 +353,20 @@ export function TemplateCreatePage() {
             </select>
           </Field>
 
+          <Field label="学年" htmlFor="template-grade">
+            <select id="template-grade" value={gradeLabel} disabled={busy}
+              onChange={event => changeSettings({ gradeLabel: event.target.value })}>
+              <option value="">自動判定</option>
+              {GRADE_LABELS.map(label => <option value={label} key={label}>{label}</option>)}
+            </select>
+          </Field>
+
           <Field label="配点" htmlFor="template-scoring">
             <select
               id="template-scoring"
               value={correctnessOnly ? "binary" : "points"}
               disabled={busy}
-              onChange={(event) => {
-                setCorrectnessOnly(event.target.value === "binary");
-                invalidatePlan();
-              }}
+              onChange={(event) => changeSettings({ correctnessOnly: event.target.value === "binary" })}
             >
               <option value="points">あり（点数で採点）</option>
               <option value="binary">なし（正誤のみ）</option>
@@ -382,7 +377,6 @@ export function TemplateCreatePage() {
               label="解答形式"
               htmlFor="template-answer-style"
               required
-              hint="「その他」を選んだ場合だけ指定します。"
             >
               <select
                 id="template-answer-style"
@@ -390,9 +384,7 @@ export function TemplateCreatePage() {
                 value={answerStyle}
                 disabled={busy}
                 onChange={(event) =>
-                  changeAnswerStyle(
-                    event.target.value as AnswerStyleSelection,
-                  )
+                  changeSettings({ answerStyle: event.target.value as AnswerStyleSelection })
                 }
               >
                 <option value="">選択してください</option>
@@ -403,18 +395,11 @@ export function TemplateCreatePage() {
           ) : null}
         </div>
 
-        <TemplateSeriesFields value={series} batch disabled={busy} adding={addingSeries} onAddingChange={setAddingSeries}
-          onChange={next => { setSeries(next); invalidatePlan(); }} />
-
         {testType ? (
           <div className="template-setting-note">
-            <strong>{testTypeLabel(testType)}</strong>
             <span>
               {TEST_TYPES.find((option) => option.value === testType)?.description}
             </span>
-            {testType === "other" && answerStyle ? (
-              <small>解答形式：{answerStyleLabel(answerStyle)}</small>
-            ) : null}
           </div>
         ) : null}
       </Card>
@@ -425,7 +410,6 @@ export function TemplateCreatePage() {
             <span className="wizard-number">2</span>
             <div>
               <h2>PDFをアップロード</h2>
-              <p>1つのPDF内だけでページを分割します。</p>
             </div>
           </div>
 
@@ -454,7 +438,6 @@ export function TemplateCreatePage() {
                   ? "PDFをアップロードしています"
                   : "PDFを選択、またはここにドロップ"}
               </strong>
-              <small>PDF 1件のみ。STEPは6の倍数ページが必要です。</small>
               {phase === "uploading" ? (
                 <div
                   className="upload-progress template-upload-progress"
@@ -508,7 +491,6 @@ export function TemplateCreatePage() {
               <span className="spinner" aria-hidden="true" />
               <div>
                 <strong>PDFを確認し、分割計画を作成しています</strong>
-                <small>次に、テストごとのページを確認します。</small>
               </div>
             </div>
           ) : null}
@@ -518,7 +500,6 @@ export function TemplateCreatePage() {
               <span className="spinner" aria-hidden="true" />
               <div>
                 <strong>変更前の作成予定を取り消しています</strong>
-                <small>完了後、新しい設定で再計画できます。</small>
               </div>
             </div>
           ) : null}
@@ -526,7 +507,6 @@ export function TemplateCreatePage() {
           {uploaded && needsReplan && phase !== "planning" ? (
             <InlineAlert
               tone="warning"
-              title="設定に合わせて作成予定を更新してください"
               action={
                 <Button
                   type="button"
@@ -538,17 +518,11 @@ export function TemplateCreatePage() {
                 </Button>
               }
             >
-              <p>変更前の分割計画は使用しません。</p>
+              設定に合わせて作成予定を更新してください。
             </InlineAlert>
           ) : null}
         </Card>
-      ) : (
-        <InlineAlert tone="info" title="先にテスト設定を選択してください">
-          <p>
-            必須項目が決まるとPDFのアップロード欄が表示されます。学年は生成後の最終確認で必要な場合だけ選びます。
-          </p>
-        </InlineAlert>
-      )}
+      ) : null}
 
       {batch ? (
         <Card className="wizard-card template-generation-card">
@@ -556,7 +530,6 @@ export function TemplateCreatePage() {
             <span className="wizard-number">3</span>
             <div>
               <h2>作成予定を確認</h2>
-              <p>ページ範囲とSTEPの枝番は固定され、編集できません。</p>
             </div>
           </div>
 

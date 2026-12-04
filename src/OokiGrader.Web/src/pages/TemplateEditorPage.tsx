@@ -1659,7 +1659,6 @@ export function TemplateEditorPage() {
               label="実施日（任意）"
               htmlFor="template-reception-date"
 
-              hint="日付を記録するときだけ入力してください。"
             >
               <input
                 id="template-reception-date"

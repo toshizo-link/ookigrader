@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { BrowserRouter } from "../router";
-import type { TemplateGenerationBatch, UploadFinalizeResponse } from "../types";
+import type { TemplateGenerationBatch, TemplateGenerationTestType, UploadFinalizeResponse } from "../types";
 import { TemplateCreatePage } from "./TemplateCreatePage";
 
 const mocks = vi.hoisted(() => ({
@@ -46,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -56,9 +57,8 @@ describe("TemplateCreatePage", () => {
     expect(screen.getByLabelText("問題用紙の形式")).toBeVisible();
     expect(screen.getByLabelText("教科")).toBeVisible();
     expect(container.querySelector('input[type="file"]')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("学年")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("学年")).toHaveValue("");
     expect(screen.queryByText("資料の種類")).not.toBeInTheDocument();
-    expect(screen.queryByText("自動判定")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("問題用紙の形式"), {
       target: { value: "hop" },
@@ -69,6 +69,52 @@ describe("TemplateCreatePage", () => {
       target: { value: "算数" },
     });
     expect(container.querySelector('input[type="file"]')).toBeInTheDocument();
+  });
+
+  it.each<TemplateGenerationTestType>(["hop", "step", "classPlacement", "other"])(
+    "uses the saved %s paper format and the teacher's grade override in the upload request", async format => {
+      const name = `理科 ${format}`;
+      const style = format === "other" ? "fillBlank" : null;
+      vi.spyOn(api, "get").mockResolvedValue({ items: [{ id: "s", name, defaultTestType: format,
+        defaultSubject: "理科", defaultGradeLabel: "5年生", defaultAnswerStyle: style, defaultCorrectnessOnly: true }] });
+      const { container } = renderPage();
+      await screen.findByRole("option", { name });
+      fireEvent.change(screen.getByLabelText("テストタイプ（教材・シリーズ）"), { target: { value: name } });
+      expect(screen.getByLabelText("問題用紙の形式")).toHaveValue(format);
+      expect(screen.getByLabelText("学年")).toHaveValue("5年生");
+      expect(screen.queryByLabelText("開始回")).toBeNull();
+      fireEvent.change(screen.getByLabelText("学年"), { target: { value: "6年生" } });
+      fireEvent.change(container.querySelector('input[type="file"]')!, {
+        target: { files: [new File(["pdf"], "理科.pdf", { type: "application/pdf" })] },
+      });
+      await waitFor(() => expect(mocks.createBatch).toHaveBeenCalledWith({
+        sourceId: "upload-1", testType: format, subject: "理科", grade: "grade6", answerStyle: style,
+        correctnessOnly: true, testSeriesName: name, requireExistingSeries: true, expectedSourceRowVersion: 4,
+      }));
+    },
+  );
+
+  it("restores manual settings when switching away from a saved preset", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({ items: [
+      { name: "暗記", defaultTestType: "other", defaultSubject: "社会", defaultGradeLabel: "5年生",
+        defaultAnswerStyle: "fillBlank", defaultCorrectnessOnly: true },
+      { name: "計算", defaultCorrectnessOnly: false },
+    ] });
+    renderPage();
+    selectSettings("hop", "算数");
+    fireEvent.change(screen.getByLabelText("配点"), { target: { value: "binary" } });
+    await screen.findByRole("option", { name: "暗記" });
+    const picker = screen.getByLabelText("テストタイプ（教材・シリーズ）");
+    fireEvent.change(picker, { target: { value: "暗記" } });
+    expect(screen.getByLabelText("解答形式")).toHaveValue("fillBlank");
+    fireEvent.change(picker, { target: { value: "計算" } });
+    expect(screen.queryByLabelText("解答形式")).toBeNull();
+    expect(screen.getByLabelText("配点")).toHaveValue("points");
+    expect(screen.getByLabelText("問題用紙の形式")).toHaveValue("hop");
+    expect(screen.getByLabelText("教科")).toHaveValue("算数");
+    expect(screen.getByLabelText("学年")).toHaveValue("");
+    fireEvent.change(picker, { target: { value: "" } });
+    expect(screen.getByLabelText("配点")).toHaveValue("binary");
   });
 
   it("plans correctness-only tests without point allocations", async () => {

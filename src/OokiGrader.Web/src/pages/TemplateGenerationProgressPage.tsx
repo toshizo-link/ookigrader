@@ -262,7 +262,7 @@ export function TemplateGenerationProgressPage() {
           <dd>{testTypeLabel(batch.testType)}</dd>
         </div>
         {batch.testSeriesName && <div><dt>テストタイプ</dt><dd>{batch.testSeriesName}</dd></div>}
-        {batch.seriesRound != null && <div><dt>開始回</dt><dd>{seriesRoundLabel(batch.seriesTerm, batch.seriesRound)}</dd></div>}
+        {batch.seriesRound != null && <div><dt>最初のテストの回</dt><dd>{seriesRoundLabel(batch.seriesTerm, batch.seriesRound)}</dd></div>}
         <div>
           <dt>教科</dt>
           <dd>{batch.subject}</dd>

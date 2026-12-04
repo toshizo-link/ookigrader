@@ -5441,6 +5441,30 @@ namespace OokiGrader.Infrastructure.Persistence.Migrations
                         .HasColumnName("id")
                         .IsFixedLength();
 
+                    b.Property<string>("DefaultAnswerStyle")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("default_answer_style");
+
+                    b.Property<bool?>("DefaultCorrectnessOnly")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("default_correctness_only");
+
+                    b.Property<string>("DefaultGradeLabel")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("default_grade_label");
+
+                    b.Property<string>("DefaultSubject")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("default_subject");
+
+                    b.Property<string>("DefaultTestType")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("default_test_type");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)

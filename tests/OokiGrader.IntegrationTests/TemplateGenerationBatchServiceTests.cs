@@ -59,6 +59,14 @@ public sealed class TemplateGenerationBatchServiceTests
         await migrator.MigrateAsync();
         Assert.Collection(await db.TemplateSeriesCatalog.OrderBy(s => s.Name).Select(s => s.Name).ToArrayAsync(),
             name => Assert.Equal("5年理科予習シリーズ", name), name => Assert.Equal("作成中の教材", name));
+        Assert.All(await db.TemplateSeriesCatalog.ToListAsync(), entry =>
+        {
+            Assert.Null(entry.DefaultTestType);
+            Assert.Null(entry.DefaultSubject);
+            Assert.Null(entry.DefaultGradeLabel);
+            Assert.Null(entry.DefaultAnswerStyle);
+            Assert.Null(entry.DefaultCorrectnessOnly);
+        });
         var templates = await db.TestTemplates.OrderBy(t => t.SeriesRound).ToListAsync();
         Assert.All(templates, t => Assert.Equal("lower", t.SeriesTerm));
         Assert.Equal(new int?[] { 3, 4 }, templates.Select(t => t.SeriesRound));
@@ -148,6 +156,34 @@ public sealed class TemplateGenerationBatchServiceTests
             Assert.False(
                 string.IsNullOrWhiteSpace(
                     payload.RootElement.GetProperty("unitId").GetString()));
+        });
+    }
+
+    [Theory]
+    [InlineData(TestType.Hop, null, 6, TemplatePromptSystem.Standard)]
+    [InlineData(TestType.Step, null, 3, TemplatePromptSystem.Standard)]
+    [InlineData(TestType.ClassPlacement, null, 1, TemplatePromptSystem.ClassPlacement)]
+    [InlineData(TestType.Other, AnswerStyle.FillBlank, 1, TemplatePromptSystem.FillBlank)]
+    public async Task SeriesWithSelectedGradeUsesOriginalFormatPlanner(
+        TestType format, AnswerStyle? answerStyle, int count, TemplatePromptSystem prompt)
+    {
+        await using var fixture = await ServiceFixture.CreateAsync(pageCount: 6);
+        var batch = await fixture.Service.CreateAsync(
+            new CreateTemplateGenerationBatchCommand(
+                fixture.UploadId, format, "理科", answerStyle, 1, fixture.StaffId,
+                false, Guid.NewGuid().ToString(), "selected-grade",
+                TestSeriesName: "暗記テスト", Grade: GradeLevel.Grade5),
+            CancellationToken.None);
+        Assert.Equal(count, batch.ExpectedUnitCount);
+        Assert.Equal(prompt, batch.PromptSystem);
+        Assert.Equal(1, batch.Units[0].FirstPage);
+        Assert.Equal(6, batch.Units[^1].LastPage);
+        Assert.All(batch.Units, unit =>
+        {
+            Assert.Equal(GradeLevel.Grade4, unit.FilenameGrade);
+            Assert.Equal(GradeLevel.Grade5, unit.ResolvedGrade);
+            Assert.Equal(GradeEvidence.User, unit.GradeEvidence);
+            Assert.True(unit.GradeConfirmedByUser);
         });
     }
 

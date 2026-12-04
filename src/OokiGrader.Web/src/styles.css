@@ -2895,6 +2895,8 @@ td > small {
 .series-name-row { align-items: flex-end; }
 .series-name-row > .field { flex: 1 1 190px; min-width: 0; }
 .series-manager { display: grid; gap: 16px; }
+.series-scoring summary { cursor: pointer; width: fit-content; }
+.series-scoring[open] > .form-grid { margin-top: 12px; }
 .series-manager__list { list-style: none; margin: 0; padding: 0; }
 .series-manager__list li {
   justify-content: space-between;

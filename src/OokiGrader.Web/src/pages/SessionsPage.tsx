@@ -213,7 +213,6 @@ export function SessionsPage() {
       <PageHeader
         eyebrow="答案の受付"
         title="テスト実施"
-        description="テストごとに答案をまとめてアップロードし、処理状況を確認します。"
         actions={
           canManageSessions ? (
             <Button leadingIcon="plus" onClick={() => setCreateOpen(true)}>
@@ -577,7 +576,6 @@ function CreateSessionDialog({
               label="実施日（任意）"
               htmlFor="session-date"
 
-              hint="日付を記録するときだけ入力してください。"
             >
               <input
                 id="session-date"

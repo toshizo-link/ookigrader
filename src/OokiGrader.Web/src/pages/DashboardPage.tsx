@@ -92,7 +92,6 @@ function ScanOperatorDashboardPage() {
         <div className="card__header">
           <div>
             <h2>受付中のテスト</h2>
-            <p>答案を追加できる実施セッションです。</p>
           </div>
           <Link className="text-link" to="/sessions">
             すべて見る
@@ -217,7 +216,6 @@ function StaffDashboardPage() {
       <PageHeader
         eyebrow={formatDate(today, { weekday: "long" })}
         title="今日もお疲れさまです"
-        description="確認が必要な答案と、進行中のテストをまとめています。"
         actions={
           <Link className="button button--primary button--large" to="/sessions">
             <Icon name="upload" size={19} />
@@ -232,7 +230,6 @@ function StaffDashboardPage() {
             <div className="card__header">
               <div>
                 <h2 id="next-actions-title">次にすること</h2>
-                <p>上から順に確認すると、答案を確定できます。</p>
               </div>
               {review.status === "success" ? (
                 <Badge tone="neutral">
@@ -284,7 +281,6 @@ function StaffDashboardPage() {
             <div className="card__header">
               <div>
                 <h2 id="sessions-title">受付中のテスト</h2>
-                <p>答案を追加できる実施セッションです。</p>
               </div>
               <Link className="text-link" to="/sessions">
                 すべて見る
@@ -346,7 +342,6 @@ function StaffDashboardPage() {
           <div className="card__header">
             <div>
               <h2 id="recent-title">最近の答案</h2>
-              <p>アップロード後の処理状況を確認できます。</p>
             </div>
           </div>
           {recent.status === "loading" ? (

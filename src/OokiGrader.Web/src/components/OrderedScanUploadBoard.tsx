@@ -857,9 +857,7 @@ function RecoveredBatch({
     .sort((left, right) => left.inputOrdinal - right.inputOrdinal);
   return (
     <div className="ordered-scan-workspace">
-      <InlineAlert tone="info" title="前回の取り込み状況">
-        <p>送信済みのページを、スキャンした順に表示しています。</p>
-      </InlineAlert>
+      <h3>前回の取り込み状況</h3>
       <div className="ordered-scan-groups ordered-scan-groups--recovered">
         {groups.map((group) => (
           <section className="ordered-scan-group" key={group.groupNumber}>

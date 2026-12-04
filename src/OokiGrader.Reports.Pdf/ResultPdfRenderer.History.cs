@@ -14,12 +14,10 @@ public sealed partial class ResultPdfRenderer
         }
 
         var title = WrapText(canvas.Graphics, $"合否表　{history.SeriesName}", fonts.Body, ContentWidth);
-        var cells = history.Rows.SelectMany(row => row.Cells);
-        var legend = "○ 合格　× 不合格　空欄：記録なし";
-        if (cells.Any(cell => cell.Attempts.Contains(null))) legend += "　－ 判定なし";
-        if (cells.Any(cell => cell.Attempts.Count > 1)) legend += "　再テストは受けた順に表示";
+        var hasUngraded = history.Rows.Any(row => row.Cells.Any(cell => cell.Attempts.Contains(null)));
         const double titleLineHeight = 15;
-        var headingHeight = titleLineHeight * title.Count + 17;
+        var legendHeight = hasUngraded ? 17 : 3;
+        var headingHeight = titleLineHeight * title.Count + legendHeight;
         var drawHeading = true;
         foreach (var row in history.Rows.Where(row => row.Cells.Count > 0))
         {
@@ -51,9 +49,12 @@ public sealed partial class ResultPdfRenderer
                     {
                         DrawLines(canvas.Graphics, title, fonts.Body, new XSolidBrush(Ink), MarginLeft, canvas.Y, titleLineHeight);
                         canvas.Y += titleLineHeight * title.Count;
-                        canvas.Graphics.DrawString(legend, fonts.Small, new XSolidBrush(MutedInk),
-                            new XPoint(MarginLeft, canvas.Y + 10));
-                        canvas.Y += 17;
+                        if (hasUngraded)
+                        {
+                            canvas.Graphics.DrawString("－ 判定なし", fonts.Small, new XSolidBrush(MutedInk),
+                                new XPoint(MarginLeft, canvas.Y + 10));
+                        }
+                        canvas.Y += legendHeight;
                         drawHeading = false;
                     }
 

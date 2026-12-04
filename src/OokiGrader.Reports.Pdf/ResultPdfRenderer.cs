@@ -11,7 +11,7 @@ namespace OokiGrader.Reports.Pdf;
 
 public sealed partial class ResultPdfRenderer : IResultPdfRenderer
 {
-    public const string CurrentRendererVersion = "pdfsharp-6.2.4-layout-7";
+    public const string CurrentRendererVersion = "pdfsharp-6.2.4-layout-8";
     private const double PageWidth = 595.28;
     private const double PageHeight = 841.89;
     private const double MarginLeft = 42;

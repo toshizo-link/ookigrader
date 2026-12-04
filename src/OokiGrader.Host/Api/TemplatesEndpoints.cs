@@ -94,7 +94,7 @@ public static partial class TemplatesEndpoints
         group.MapGet("/series", ListTemplateSeries);
         group.MapGet("/series/catalog", GetSeriesCatalog);
         group.MapPost("/series/catalog", CreateSeries);
-        group.MapPut("/series/catalog/{seriesId}", RenameSeries);
+        group.MapPut("/series/catalog/{seriesId}", UpdateSeries);
         group.MapDelete("/series/catalog/{seriesId}", DeleteSeries);
         group.MapPut("/{templateId}/metadata", UpdateTemplateMetadata);
         group.MapGet("/{templateId}", GetTemplate);
