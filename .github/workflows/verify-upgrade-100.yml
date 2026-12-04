@@ -1,0 +1,50 @@
+name: Verify published Windows updater from 0.9.28
+on:
+  push:
+    branches: [codex/verify-1.0.0-upgrade]
+permissions: {}
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write   # GitHub requires push access to read a draft release.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/release-smoke
+      - name: Download and verify the published 0.9.28 updater
+        shell: pwsh
+        run: |
+          $oldzip=Join-Path $env:RUNNER_TEMP 'old.zip'
+          curl.exe --fail --silent --show-error --location --output $oldzip https://github.com/toshizo-link/ookigrader/releases/download/v0.9.28/OokiGrader-0.9.28-Windows-Host-Update.zip
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $oldzip).Hash -ne 'e3d8db2ed12ef242d8acbcaaf10ac7f458520558c1eb1f6ad1151c397c697a01') { throw 'Published ZIP checksum mismatch' }
+          $dir=Join-Path $env:RUNNER_TEMP 'previous'
+          Expand-Archive -LiteralPath $oldzip -DestinationPath $dir
+          Expand-Archive -LiteralPath (Join-Path $dir 'OokiGrader-0.9.28-Windows-Host-Update/OokiGrader-0.9.28-win-x64.zip') -DestinationPath $dir
+      - name: Verify the complete 1.0.0 candidate ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $api='https://api.github.com/repos/toshizo-link/ookigrader'
+          $auth=@{ Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json' }
+          $draft=Invoke-RestMethod "$api/releases/468750760" -Headers $auth
+          if (!$draft.draft -or $draft.tag_name -ne 'v1.0.0' -or $draft.target_commitish -ne '9b7d36cddbbf272ef624e33831a2a76050d1102b') { throw 'Unexpected release candidate' }
+          $deadline=[DateTime]::UtcNow.AddMinutes(12)
+          do {
+            $assets=Invoke-RestMethod "$api/releases/468750760/assets" -Headers $auth
+            $file=$assets | Where-Object { $_.name -eq 'OokiGrader-1.0.0-Windows-Host-Update.zip' -and $_.state -eq 'uploaded' }
+            if (!$file) { Start-Sleep -Seconds 10 }
+          } until ($file -or [DateTime]::UtcNow -gt $deadline)
+          if (!$file) { throw 'Candidate upload did not finish' }
+          $zip=Join-Path $env:RUNNER_TEMP 'candidate.zip'
+          curl.exe --fail --silent --show-error --location --header "Authorization: Bearer $env:GH_TOKEN" --header "Accept: application/octet-stream" --output $zip $file.url
+          if ($LASTEXITCODE -or ('sha256:'+(Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()) -ne $file.digest) { throw 'Downloaded candidate checksum mismatch' }
+          Write-Output "Candidate $($file.digest)"
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'candidate')
+      - name: Upgrade the installed Windows service and verify existing settings and students
+        shell: pwsh
+        run: |
+          ./tools/release-smoke/Test-PublishedServiceUpgrade.ps1 -OldPackage "$env:RUNNER_TEMP/previous/OokiGrader-0.9.28-win-x64" -UpdateMedia "$env:RUNNER_TEMP/candidate/OokiGrader-1.0.0-Windows-Host-Update"
