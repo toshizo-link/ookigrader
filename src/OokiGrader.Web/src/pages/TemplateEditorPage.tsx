@@ -1206,7 +1206,7 @@ export function TemplateEditorPage() {
           <span className="editor-total">
             {editor.data.version.correctnessOnly ? "配点なし（正誤のみ）" : <>合計 <strong>{formatPoints(totalPoints)}</strong>点</>}
           </span>
-          {!isArchived && <Button variant="secondary" onClick={() => setMetadataOpen(true)}>基本情報を編集</Button>}
+          {!isArchived && <Button variant="secondary" onClick={() => setMetadataOpen(true)}>テスト情報を編集</Button>}
           <Button variant="secondary" onClick={() => setCriteriaOpen(true)}>合格基準</Button>
           {canStartReception ? (
             <Button
@@ -1698,7 +1698,7 @@ export function TemplateEditorPage() {
           </div>
           <InlineAlert tone="info">
             <p>
-              試験名・教科・学年・カテゴリ・コースはひな形から引き継がれます。
+              テスト名・教科・学年・テストの用途・コースはひな形から引き継がれます。
             </p>
           </InlineAlert>
         </div>

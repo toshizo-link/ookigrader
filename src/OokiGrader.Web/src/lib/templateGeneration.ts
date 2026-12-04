@@ -230,7 +230,7 @@ export function normalizeTemplateGenerationBatch(
   );
   const batchId = stringValue(raw.batchId ?? raw.id);
   if (!batchId) {
-    throw new Error("テンプレート生成バッチの識別子がありません。");
+    throw new Error("作成中のひな形を特定できませんでした。ひな形一覧から開き直してください。");
   }
 
   return {
@@ -386,7 +386,7 @@ function normalizeCreatedTemplate(raw: JsonObject): CreatedTemplateLink {
   return {
     templateId: stringValue(raw.templateId ?? raw.id),
     versionId: stringValue(raw.versionId ?? raw.templateVersionId),
-    title: stringValue(raw.title ?? raw.templateName, "作成したテンプレート"),
+    title: stringValue(raw.title ?? raw.templateName, "作成したひな形"),
   };
 }
 
@@ -451,12 +451,12 @@ export function deterministicPlanMessage(
 ) {
   switch (testType) {
     case "hop":
-      return `1ページごとに分割し、${unitCount}件のテンプレートを生成します。`;
+      return `1ページごとに分割し、${unitCount}件のひな形を生成します。`;
     case "step":
-      return `2ページごとに分割し、3件を1セットとして -1 / -2 / -3 を付けます。${unitCount}件のテンプレートを生成します。`;
+      return `2ページごとに分割し、3件を1セットとして -1 / -2 / -3 を付けます。${unitCount}件のひな形を生成します。`;
     case "classPlacement":
     case "other":
-      return "PDF全体から1件のテンプレートを生成します。";
+      return "PDF全体から1件のひな形を生成します。";
   }
 }
 
@@ -508,11 +508,11 @@ export function warningMessage(code: string) {
     FILENAME_GRADE_CONFLICT:
       "ファイル名に複数の学年が含まれています。正しい学年を選択してください。",
     DUPLICATE_TEMPLATE_NAME:
-      "同じ名前のテンプレートがあります。テスト名を変更してください。",
+      "同じ名前のひな形があります。テスト名を変更してください。",
     KNOWN_TEST_NAME_IMMUTABLE:
       "HOP、STEP、クラス分けテストの名前は、教科・学年・分割番号から自動で決まります。",
     TEMPLATE_EXTRACTION_FAILED:
-      "テンプレートの読み取りに失敗しました。",
+      "ひな形の読み取りに失敗しました。",
     TEMPLATE_DRAFT_INVALID:
       "AIが生成した下書きの形式を確認できませんでした。入力内容ではなく生成結果の問題です。失敗した項目だけ再試行してください。",
     SOURCE_CHANGED:
@@ -531,17 +531,17 @@ export function unitStatusLabel(status: TemplateGenerationUnitStatus) {
     case "queued":
       return "生成待ち";
     case "generating":
-      return "テンプレートを生成しています";
+      return "ひな形を生成しています";
     case "rotating":
       return "ページの向きを補正しています";
     case "retryingAfterRotation":
-      return "補正後のテンプレートを生成しています";
+      return "補正後のひな形を生成しています";
     case "extracted":
       return "最終確認の準備完了";
     case "failed":
       return "生成に失敗";
     case "confirmed":
-      return "テンプレート作成済み";
+      return "ひな形作成済み";
   }
 }
 

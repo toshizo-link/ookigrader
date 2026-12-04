@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -33,6 +35,35 @@ public sealed class TemplateGenerationBatchServiceTests
         [(1, 2), (3, 4), (5, 6)];
     private static readonly string[] ExpectedStepSuffixes = ["-1", "-2", "-3"];
 
+    [Fact]
+    public async Task CatalogMigrationKeepsOldSeriesAndRecoversNamesUsedOnlyByPendingBatches()
+    {
+        await using var fixture = await ServiceFixture.CreateAsync(pageCount: 1);
+        var db = fixture.Db;
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261203000000_0036_TemplateSeries");
+        var pending = await fixture.AddBatchAsync(TemplateGenerationBatchStatus.Draft, fixture.StaffId, fixture.Now);
+        var cancelled = await fixture.AddBatchAsync(TemplateGenerationBatchStatus.Cancelled, fixture.StaffId, fixture.Now);
+        await db.TemplateGenerationBatches.Where(b => b.Id == pending)
+            .ExecuteUpdateAsync(update => update.SetProperty(b => b.TestSeriesName, "作成中の教材"));
+        await db.TemplateGenerationBatches.Where(b => b.Id == cancelled)
+            .ExecuteUpdateAsync(update => update.SetProperty(b => b.TestSeriesName, "破棄済み"));
+        foreach (var round in new[] { 3, 4 })
+        {
+            db.TestTemplates.Add(new TestTemplateEntity { Id = UlidId.New(fixture.Now), Title = $"第{round}回",
+                Subject = "理科", TestSeriesName = "5年理科予習シリーズ", SeriesTerm = "lower", SeriesRound = round,
+                CreatedByStaffUserId = fixture.StaffId, CreatedAt = fixture.Now });
+        }
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        await migrator.MigrateAsync();
+        Assert.Collection(await db.TemplateSeriesCatalog.OrderBy(s => s.Name).Select(s => s.Name).ToArrayAsync(),
+            name => Assert.Equal("5年理科予習シリーズ", name), name => Assert.Equal("作成中の教材", name));
+        var templates = await db.TestTemplates.OrderBy(t => t.SeriesRound).ToListAsync();
+        Assert.All(templates, t => Assert.Equal("lower", t.SeriesTerm));
+        Assert.Equal(new int?[] { 3, 4 }, templates.Select(t => t.SeriesRound));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -55,6 +86,7 @@ public sealed class TemplateGenerationBatchServiceTests
 
         Assert.Equal(TemplateGenerationBatchStatus.Draft, create.Status);
         Assert.Equal("5年算数", create.TestSeriesName);
+        Assert.Equal("5年算数", (await fixture.Db.TemplateSeriesCatalog.SingleAsync()).Name);
         Assert.Equal("lower", create.SeriesTerm);
         Assert.Equal(9, create.SeriesRound);
         Assert.Equal(3, create.ExpectedUnitCount);

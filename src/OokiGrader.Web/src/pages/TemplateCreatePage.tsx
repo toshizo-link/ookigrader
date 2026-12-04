@@ -75,6 +75,7 @@ const SUBJECTS: TemplateGenerationSubject[] = ["算数", "国語", "理科", "�
 export function TemplateCreatePage() {
   const navigate = useNavigate();
   const [series, setSeries] = useState<TemplateSeriesMetadata>({});
+  const [addingSeries, setAddingSeries] = useState(false);
   const [testType, setTestType] = useState<TestTypeSelection>("");
   const [subject, setSubject] = useState<SubjectSelection>("");
   const [correctnessOnly, setCorrectnessOnly] = useState(false);
@@ -90,6 +91,7 @@ export function TemplateCreatePage() {
   const [error, setError] = useState<string>();
 
   const settingsValid =
+    !addingSeries &&
     (series.seriesRound == null || (Number.isInteger(series.seriesRound) && series.seriesRound >= 1 && series.seriesRound <= 999)) &&
     Boolean(testType && subject) &&
     (testType !== "other" || Boolean(answerStyle));
@@ -220,7 +222,7 @@ export function TemplateCreatePage() {
         testType,
         subject,
         answerStyle: testType === "other" ? answerStyle || null : null,
-        ...(series.testSeriesName?.trim() ? series : {}),
+        ...(series.testSeriesName ? { testSeriesName: series.testSeriesName, seriesRound: series.seriesRound, requireExistingSeries: true } : {}),
         ...(correctnessOnly ? { correctnessOnly: true } : {}),
         ...(source.sourceRowVersion !== undefined
           ? { expectedSourceRowVersion: source.sourceRowVersion }
@@ -271,8 +273,7 @@ export function TemplateCreatePage() {
   return (
     <div className="page template-generation-page">
       <PageHeader
-        eyebrow="テンプレート作成"
-        title="テストからテンプレートを作成"
+        title="問題用紙からひな形を作成"
         description="問題用紙の形式と教科を先に指定し、PDFを決まったルールで分割して作成します。"
         backAction={
           <Link className="back-link" to="/templates">
@@ -378,14 +379,14 @@ export function TemplateCreatePage() {
           </Field>
           {testType === "other" ? (
             <Field
-              label="問題形式"
+              label="解答形式"
               htmlFor="template-answer-style"
               required
               hint="「その他」を選んだ場合だけ指定します。"
             >
               <select
                 id="template-answer-style"
-                aria-label="問題形式"
+                aria-label="解答形式"
                 value={answerStyle}
                 disabled={busy}
                 onChange={(event) =>
@@ -402,7 +403,8 @@ export function TemplateCreatePage() {
           ) : null}
         </div>
 
-        <TemplateSeriesFields value={series} batch disabled={busy} onChange={next => { setSeries(next); invalidatePlan(); }} />
+        <TemplateSeriesFields value={series} batch disabled={busy} adding={addingSeries} onAddingChange={setAddingSeries}
+          onChange={next => { setSeries(next); invalidatePlan(); }} />
 
         {testType ? (
           <div className="template-setting-note">
@@ -411,7 +413,7 @@ export function TemplateCreatePage() {
               {TEST_TYPES.find((option) => option.value === testType)?.description}
             </span>
             {testType === "other" && answerStyle ? (
-              <small>問題形式：{answerStyleLabel(answerStyle)}</small>
+              <small>解答形式：{answerStyleLabel(answerStyle)}</small>
             ) : null}
           </div>
         ) : null}
@@ -506,7 +508,7 @@ export function TemplateCreatePage() {
               <span className="spinner" aria-hidden="true" />
               <div>
                 <strong>PDFを確認し、分割計画を作成しています</strong>
-                <small>この段階ではAI生成を開始しません。</small>
+                <small>次に、テストごとのページを確認します。</small>
               </div>
             </div>
           ) : null}
@@ -583,7 +585,7 @@ export function TemplateCreatePage() {
             </div>
             {batch.testType === "other" ? (
               <div>
-                <dt>問題形式</dt>
+                <dt>解答形式</dt>
                 <dd>{answerStyleLabel(batch.answerStyle)}</dd>
               </div>
             ) : null}
@@ -615,7 +617,7 @@ export function TemplateCreatePage() {
 
           <div className="template-generation-actions">
             <p>
-              開始後、各テンプレートの向きを確認しながら問題・正答・配点を生成します。
+              開始後、各ひな形の向きを確認しながら問題・正答・配点を生成します。
             </p>
             <Button
               type="button"
@@ -624,7 +626,7 @@ export function TemplateCreatePage() {
               disabled={phase === "starting"}
               onClick={() => void startGeneration()}
             >
-              {phase === "starting" ? "生成を開始しています" : "テンプレート生成を開始"}
+              {phase === "starting" ? "生成を開始しています" : "ひな形の作成を開始"}
             </Button>
           </div>
         </Card>
@@ -656,10 +658,10 @@ function createErrorMessage(reason: unknown) {
     return (
       reason.problem.errors?.[0]?.message ||
       reason.message ||
-      "テンプレートの作成を開始できませんでした。"
+      "ひな形の作成を開始できませんでした。"
     );
   }
   return reason instanceof Error
     ? reason.message
-    : "テンプレートの作成を開始できませんでした。";
+    : "ひな形の作成を開始できませんでした。";
 }

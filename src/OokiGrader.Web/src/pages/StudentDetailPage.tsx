@@ -191,11 +191,11 @@ export function StudentDetailPage() {
   const isInactive =
     student.active === false || student.enrollmentStatus === "inactive";
   const tabs: Array<{ value: DetailTab; label: string }> = [
-    { value: "profile", label: "基本情報" },
-    { value: "aliases", label: "別名・表記" },
+    { value: "profile", label: "生徒情報" },
+    { value: "aliases", label: "氏名の別表記" },
     ...(canViewProgress
       ? [
-          { value: "progress" as const, label: "学習推移" },
+          { value: "progress" as const, label: "成績の推移" },
           { value: "results" as const, label: "テスト結果" },
         ]
       : []),
@@ -244,7 +244,7 @@ export function StudentDetailPage() {
                 leadingIcon="edit"
                 onClick={() => setEditing(true)}
               >
-                編集
+                生徒情報を編集
               </Button>
             ) : null}
           </div>
@@ -289,7 +289,7 @@ export function StudentDetailPage() {
       <Modal
         open={editing}
         onClose={() => !saving && setEditing(false)}
-        title="基本情報を編集"
+        title="生徒情報を編集"
         description="氏名や生徒番号の変更は、以後の答案照合に反映されます。"
         size="large"
       >
@@ -420,7 +420,7 @@ function ProfileTab({
           {canEdit ? (
             <>
               <Button variant="secondary" leadingIcon="edit" onClick={onEdit}>
-                基本情報を編集
+                生徒情報を編集
               </Button>
               <button
                 type="button"
@@ -482,7 +482,7 @@ function AliasesTab({
       aliases.reload();
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "別名を追加できませんでした。",
+        reason instanceof Error ? reason.message : "別表記を追加できませんでした。",
       );
     } finally {
       setWorking(false);
@@ -490,7 +490,7 @@ function AliasesTab({
   }
 
   async function removeAlias(alias: StudentAlias) {
-    if (!window.confirm(`「${alias.text}」を別名から削除しますか？`)) return;
+    if (!window.confirm(`「${alias.text}」を氏名の別表記から削除しますか？`)) return;
     setWorking(true);
     setError(undefined);
     try {
@@ -500,7 +500,7 @@ function AliasesTab({
       aliases.reload();
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "別名を削除できませんでした。",
+        reason instanceof Error ? reason.message : "別表記を削除できませんでした。",
       );
     } finally {
       setWorking(false);
@@ -512,8 +512,8 @@ function AliasesTab({
       <Card>
         <div className="card__header">
           <div>
-            <h2>登録済みの別名・表記</h2>
-            <p>旧姓、空白の違い、ローマ字、手書きで多い表記を登録します。</p>
+            <h2>登録済みの氏名の別表記</h2>
+            <p>答案に書かれる旧姓やローマ字などを登録すると、生徒を照合するときに使えます。</p>
           </div>
         </div>
         {error ? (
@@ -552,14 +552,14 @@ function AliasesTab({
         ) : (
           <EmptyState
             icon="kanji"
-            title="別名は登録されていません"
-            description="通常の氏名とカナは、別名がなくても照合に使われます。"
+            title="氏名の別表記は登録されていません"
+            description="名簿の氏名とフリガナは、答案の照合に自動で使われます。"
           />
         )}
       </Card>
       {canEdit ? (
         <Card className="action-card">
-          <h2>別名を追加</h2>
+          <h2>別表記を追加</h2>
           <form onSubmit={addAlias}>
             <Field label="表記" htmlFor="alias-text" required>
               <input
@@ -584,7 +584,7 @@ function AliasesTab({
               </select>
             </Field>
             <Button type="submit" disabled={working || !value.trim()}>
-              {working ? "追加しています…" : "別名を追加"}
+              {working ? "追加しています…" : "別表記を追加"}
             </Button>
           </form>
         </Card>
@@ -695,7 +695,7 @@ function ProgressTab({ studentId }: { studentId: string }) {
           ) : null}
         </div>
         {progress.status === "loading" ? (
-          <LoadingState label="学習推移を集計しています" />
+          <LoadingState label="成績の推移を集計しています" />
         ) : progress.status === "error" ? (
           <ErrorState error={progress.error} onRetry={progress.reload} />
         ) : progress.data?.series.length ? (
@@ -822,7 +822,7 @@ function HistoryTab({ studentId }: { studentId: string }) {
       <div className="card__header">
         <div>
           <h2>変更履歴</h2>
-          <p>この生徒に関する監査記録です。</p>
+          <p>誰がいつ生徒情報を変更したか確認できます。</p>
         </div>
       </div>
       {history.status === "loading" ? (
@@ -863,11 +863,11 @@ function HistoryTab({ studentId }: { studentId: string }) {
 function auditActionLabel(action: string) {
   const labels: Record<string, string> = {
     "student.created": "生徒を登録",
-    "student.updated": "基本情報を更新",
+    "student.updated": "生徒情報を更新",
     "student.deactivated": "在籍終了に変更",
     "student.reactivated": "在籍中に変更",
-    "student.alias_created": "別名を追加",
-    "student.alias_deleted": "別名を削除",
+    "student.alias_created": "別表記を追加",
+    "student.alias_deleted": "別表記を削除",
   };
   return labels[action] || "生徒情報を変更";
 }

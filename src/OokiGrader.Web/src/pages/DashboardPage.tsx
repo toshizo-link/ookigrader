@@ -45,11 +45,11 @@ function ReadOnlyDashboardPage() {
       <PageHeader
         eyebrow={formatDate(toDateInput(), { weekday: "long" })}
         title={`${user?.displayName || "閲覧担当"}さん、お疲れさまです`}
-        description="確定済みの成績と帳票を閲覧できます。"
+        description="確定した採点結果と合否表を確認できます。"
         actions={
           <Link className="button button--primary button--large" to="/reports">
             <Icon name="reports" size={19} />
-            <span>確定済みの帳票を見る</span>
+            <span>採点結果を見る</span>
           </Link>
         }
       />
@@ -57,7 +57,7 @@ function ReadOnlyDashboardPage() {
         <EmptyState
           icon="reports"
           title="閲覧メニュー"
-          description="未確定の答案や解答画像は表示されません。帳票から確定済みの結果を確認してください。"
+          description="未確定の答案や解答画像は表示されません。「採点結果・PDF」から確定した結果を確認してください。"
         />
       </Card>
     </div>

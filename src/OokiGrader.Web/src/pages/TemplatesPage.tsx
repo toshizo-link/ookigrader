@@ -2,6 +2,7 @@ import { useState } from "react";
 import { DeleteRecordButton } from "../components/DeleteRecordButton";
 import { TemplateMetadataEditor } from "../components/TemplateMetadataEditor";
 import { useTemplateSeriesNames, seriesRoundLabel } from "../components/TemplateSeriesFields";
+import { TemplateSeriesManager } from "../components/TemplateSeriesManager";
 import { Link } from "../router";
 import { Icon } from "../components/Icon";
 import {
@@ -43,7 +44,7 @@ import type {
 
 const TEMPLATE_SORTS = [
   { value: "updatedAt", label: "更新日時", defaultDirection: "desc" },
-  { value: "name", label: "タイトル", defaultDirection: "asc" },
+  { value: "name", label: "テスト名", defaultDirection: "asc" },
   { value: "subject", label: "教科", defaultDirection: "asc" },
 ] as const;
 
@@ -84,6 +85,7 @@ export function TemplatesPage() {
   const [lifecycleError, setLifecycleError] = useState<string>();
   const [lifecycleMessage, setLifecycleMessage] = useState<string>();
   const [editing, setEditing] = useState<TemplateSummary>();
+  const [managingSeries, setManagingSeries] = useState(false);
   const seriesNames = useTemplateSeriesNames();
   const series = searchParams.get("testSeriesName") || "";
   const state = searchParams.get("state") || "";
@@ -161,7 +163,7 @@ export function TemplatesPage() {
       : undefined,
     subject ? { key: "subject", label: "教科", value: subject } : undefined,
     series ? { key: "testSeriesName", label: "テストタイプ", value: series } : undefined,
-    category ? { key: "category", label: "カテゴリ", value: category } : undefined,
+    category ? { key: "category", label: "テストの用途", value: category } : undefined,
     course ? { key: "course", label: "コース", value: course } : undefined,
     grade ? { key: "grade", label: "学年", value: grade } : undefined,
     testType
@@ -233,8 +235,9 @@ export function TemplatesPage() {
         eyebrow="採点基準"
         title="テストひな形"
         description="問題用紙と採点基準を版ごとに管理します。"
-        actions={
-          generationEnabled ? (
+        actions={<>
+          <Button variant="secondary" onClick={() => setManagingSeries(true)}>テストタイプを管理</Button>
+          {generationEnabled ? (
             <Link
               className="button button--primary button--medium"
               to="/templates/new"
@@ -246,13 +249,13 @@ export function TemplatesPage() {
             <span
               className="button button--secondary button--medium"
               aria-disabled="true"
-              title="テンプレート生成は現在停止しています"
+              title="ひな形の作成は現在停止しています"
             >
               <Icon name="lock" size={18} />
               <span>ひな形作成は停止中</span>
             </span>
-          )
-        }
+          )}
+        </>}
       />
       {lifecycleMessage ? (
         <InlineAlert tone="success">
@@ -267,7 +270,7 @@ export function TemplatesPage() {
           <SearchInput
             value={list.search}
             onChange={list.setSearch}
-            placeholder="タイトル・教科・カテゴリで検索"
+            placeholder="テスト名・教材名・教科などで検索"
             label="テストひな形を検索"
           />
           <ListSortControls
@@ -310,7 +313,7 @@ export function TemplatesPage() {
             onCommit={(value) => list.updateParam("subject", value)}
           />
           <FilterTextInput
-            label="カテゴリ"
+            label="テストの用途"
             value={category}
             suggestions={categories}
             onCommit={(value) => list.updateParam("category", value)}
@@ -401,6 +404,12 @@ export function TemplatesPage() {
       </Card>
       {editing && <TemplateMetadataEditor template={editing} onClose={() => setEditing(undefined)} onSaved={() => {
         setEditing(undefined); templates.reload(); seriesNames.reload();
+      }} />}
+      {managingSeries && <TemplateSeriesManager onClose={() => setManagingSeries(false)} onChanged={(oldName, newName) => {
+        seriesNames.reload();
+        if (oldName && series === oldName) list.updateParam("testSeriesName", newName || "");
+        else templates.reload();
+        resumableBatches.reload();
       }} />}
       <Modal
         open={Boolean(lifecycleTarget)}
@@ -522,7 +531,7 @@ function ResumableGenerationPanel({
       {query.data?.browserRecoveryOnly ? (
         <div className="resumable-generation-panel__recovery-note">
           <Icon name="info" size={15} />
-          <span>現在は、このブラウザで開始・表示した作業を復元しています。</span>
+          <span>現在は、このブラウザで開いたひな形の作成状況を表示しています。</span>
         </div>
       ) : null}
       <div className="resumable-generation-list">
@@ -711,7 +720,7 @@ function TemplateCard({
         </div>
       </div>
       <div className="template-card__actions">
-        {template.lifecycleState !== "archived" && <Button variant="quiet" size="small" onClick={onEdit}>基本情報を編集</Button>}
+        {template.lifecycleState !== "archived" && <Button variant="quiet" size="small" onClick={onEdit}>テスト情報を編集</Button>}
         <Button
           variant="quiet"
           size="small"

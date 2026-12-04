@@ -584,6 +584,7 @@ export interface ResumableTemplateGenerationBatchList {
 }
 
 export interface CreateTemplateGenerationBatchRequest extends TemplateSeriesMetadata {
+  requireExistingSeries?: boolean;
   correctnessOnly?: boolean;
   sourceId: string;
   testType: TemplateGenerationTestType;

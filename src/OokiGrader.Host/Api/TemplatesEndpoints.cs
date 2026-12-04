@@ -92,6 +92,10 @@ public static partial class TemplatesEndpoints
         group.MapPost("/", CreateTemplate)
             .RequireAuthorization("teacher");
         group.MapGet("/series", ListTemplateSeries);
+        group.MapGet("/series/catalog", GetSeriesCatalog);
+        group.MapPost("/series/catalog", CreateSeries);
+        group.MapPut("/series/catalog/{seriesId}", RenameSeries);
+        group.MapDelete("/series/catalog/{seriesId}", DeleteSeries);
         group.MapPut("/{templateId}/metadata", UpdateTemplateMetadata);
         group.MapGet("/{templateId}", GetTemplate);
         group.MapPut("/{templateId}/pass-criteria", UpdateTemplatePassCriteria)
@@ -606,13 +610,17 @@ public static partial class TemplatesEndpoints
                 errors);
         }
 
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
+        var seriesName = TemplateSeries.NormalizeName(request.TestSeriesName);
+        if (!await TemplateSeriesCatalog.PrepareAssignmentAsync(db, seriesName, request.RequireExistingSeries, now, cancellationToken))
+            return MissingSeries(context);
         var template = new TestTemplateEntity
         {
             Id = UlidId.New(now),
             Title = request.Title!.Trim(),
             Subject = TrimOrNull(request.Subject),
-            TestSeriesName = TemplateSeries.NormalizeName(request.TestSeriesName),
+            TestSeriesName = seriesName,
             SeriesTerm = request.SeriesTerm,
             SeriesRound = request.SeriesRound,
             Category = TrimOrNull(request.Category),
@@ -638,6 +646,7 @@ public static partial class TemplatesEndpoints
             template.Id,
             new { defaultPointsMilli = request.DefaultPointsMilli });
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         ApiHelpers.SetRevisionEtag(context.Response, template.Revision);
         return Results.Created(
@@ -668,12 +677,7 @@ public static partial class TemplatesEndpoints
 
     private static async Task<IResult> ListTemplateSeries(OokiGraderDbContext db, CancellationToken cancellationToken)
     {
-        var names = await db.TestTemplates.Where(t => t.TestSeriesName != null)
-            .Select(t => t.TestSeriesName!)
-            .Union(db.TemplateGenerationBatches.Where(b => b.TestSeriesName != null
-                && b.Status != TemplateGenerationBatchStatus.Cancelled && b.Status != TemplateGenerationBatchStatus.Completed)
-                .Select(b => b.TestSeriesName!))
-            .OrderBy(name => name).ToArrayAsync(cancellationToken);
+        var names = await db.TemplateSeriesCatalog.OrderBy(s => s.Name).Select(s => s.Name).ToArrayAsync(cancellationToken);
         return Results.Ok(names);
     }
 
@@ -687,6 +691,7 @@ public static partial class TemplatesEndpoints
             return ValidationProblem(context, "TEMPLATE_INVALID", "ひな形の情報を確認してください", errors);
         if (!ApiHelpers.TryReadExpectedRevision(context.Request, request.Revision, out var expected))
             return RevisionRequired(context);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var template = await db.TestTemplates.SingleOrDefaultAsync(t => t.Id == templateId, cancellationToken);
         if (template is null) return Results.NotFound();
         if (template.State == "archived") return Archived(context);
@@ -702,10 +707,13 @@ public static partial class TemplatesEndpoints
         template.Category = TrimOrNull(request.Category);
         template.Course = TrimOrNull(request.Course);
         template.GradeLabel = TrimOrNull(request.GradeLabel);
-        template.TestSeriesName = TemplateSeries.NormalizeName(request.TestSeriesName);
-        template.SeriesTerm = request.SeriesTerm;
+        var seriesName = TemplateSeries.NormalizeName(request.TestSeriesName);
+        if (!await TemplateSeriesCatalog.PrepareAssignmentAsync(db, seriesName, request.RequireExistingSeries, timeProvider.GetUtcNow(), cancellationToken))
+            return MissingSeries(context);
+        template.SeriesTerm = request.SeriesTerm ?? (request.RequireExistingSeries && seriesName == template.TestSeriesName ? template.SeriesTerm : null);
+        template.TestSeriesName = seriesName;
         template.SeriesRound = request.SeriesRound;
-        if (db.Entry(template).State == EntityState.Modified)
+        if (db.ChangeTracker.HasChanges())
         {
             AddAudit(db, timeProvider.GetUtcNow(), principal, context, "template.metadata_updated", "template", template.Id, new { });
             try
@@ -718,6 +726,7 @@ public static partial class TemplatesEndpoints
                 return Stale(context, current ?? template.Revision);
             }
         }
+        await transaction.CommitAsync(cancellationToken);
         ApiHelpers.SetRevisionEtag(context.Response, template.Revision);
         return Results.Ok(new { template.Id, template.Title, template.Subject, template.Category, template.Course, template.GradeLabel,
             template.TestSeriesName, template.SeriesTerm, template.SeriesRound, template.Revision });
@@ -6039,6 +6048,7 @@ public static partial class TemplatesEndpoints
         public string? Course { get; init; }
 
         public string? TestSeriesName { get; init; }
+        public bool RequireExistingSeries { get; init; }
         public string? SeriesTerm { get; init; }
         public int? SeriesRound { get; init; }
     }

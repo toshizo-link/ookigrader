@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OokiGrader.Domain.Grading;
+using OokiGrader.Domain.Templates;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Reports.Pdf;
 
@@ -41,12 +42,17 @@ internal static class ResultSeriesHistory
         // Include unused published rounds as empty cells. An archived template still
         // contributes its past attempts; unpublished drafts stay out of family reports.
         var attemptedIds = attempts.Select(item => item.TemplateId).Distinct().ToArray();
-        var templates = await db.TestTemplates.AsNoTracking()
+        var storedTemplates = await db.TestTemplates.AsNoTracking()
             .Where(t => t.TestSeriesName == series
                 && (attemptedIds.Contains(t.Id) || (t.State == "active" && t.ActiveVersionId != null)))
             .Select(t => new { t.Id, t.Title, t.SeriesTerm, t.SeriesRound })
             .OrderBy(t => t.Title).ThenBy(t => t.Id)
             .ToListAsync(cancellationToken);
+        var templates = storedTemplates.Select(t =>
+        {
+            var position = TemplateSeriesPosition.Resolve(t.Title, series, t.SeriesTerm, t.SeriesRound);
+            return new { t.Id, t.Title, SeriesTerm = position.Term, SeriesRound = position.Round, position.TitleIncludesTerm };
+        }).ToArray();
         var byId = templates.ToDictionary(t => t.Id);
         var marks = attempts.Where(a => byId.ContainsKey(a.TemplateId)).ToLookup(a =>
         {
@@ -74,7 +80,7 @@ internal static class ResultSeriesHistory
             }
 
             var unnumbered = group.Where(t => t.SeriesRound == null).Select(t =>
-                new ResultHistoryCell(term is null ? t.Title : $"{prefix}　{t.Title}",
+                new ResultHistoryCell(term is null || t.TitleIncludesTerm ? t.Title : $"{prefix}　{t.Title}",
                     marks[new RoundKey(term, null, t.Id)].ToArray())).ToArray();
             if (unnumbered.Length > 0)
                 rows.Add(new ResultHistoryRow(unnumbered));

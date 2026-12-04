@@ -7,7 +7,7 @@ export function TemplateGenerationCreateRoute() {
   const capabilities = useRuntimeCapabilities();
 
   if (capabilities.status === "loading") {
-    return <LoadingState label="テンプレート生成の利用状況を確認しています" />;
+    return <LoadingState label="ひな形を作成できるか確認しています" />;
   }
 
   if (capabilities.status === "error") {
@@ -24,7 +24,7 @@ export function TemplateGenerationCreateRoute() {
         <Card>
           <EmptyState
             icon="lock"
-            title="テンプレート生成は現在停止しています"
+            title="ひな形の作成は現在停止しています"
             description="管理者が生成機能を再開するまで、新しい作成は開始できません。進行中の生成結果や最終確認は引き続き表示できます。"
             action={
               <Link className="button button--secondary button--medium" to="/templates">

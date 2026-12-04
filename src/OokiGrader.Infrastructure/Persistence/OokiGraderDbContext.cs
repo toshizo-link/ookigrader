@@ -28,6 +28,7 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
     public DbSet<StudentEntity> Students => Set<StudentEntity>();
     public DbSet<StudentAliasEntity> StudentAliases => Set<StudentAliasEntity>();
     public DbSet<TestTemplateEntity> TestTemplates => Set<TestTemplateEntity>();
+    public DbSet<TemplateSeriesEntity> TemplateSeriesCatalog => Set<TemplateSeriesEntity>();
     public DbSet<TemplateVersionEntity> TemplateVersions => Set<TemplateVersionEntity>();
     public DbSet<TemplateGenerationBatchEntity> TemplateGenerationBatches =>
         Set<TemplateGenerationBatchEntity>();
@@ -335,6 +336,16 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
                 .WithMany(entity => entity.Aliases)
                 .HasForeignKey(entity => entity.StudentId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TemplateSeriesEntity>(builder =>
+        {
+            builder.ToTable("template_series");
+            builder.HasKey(series => series.Id);
+            ConfigureUlid(builder, series => series.Id);
+            builder.Property(series => series.Name).HasMaxLength(200);
+            builder.HasIndex(series => series.Name).IsUnique().HasDatabaseName("ux_template_series_name");
+            ConfigureRevision(builder);
         });
 
         modelBuilder.Entity<TestTemplateEntity>(builder =>

@@ -60,11 +60,11 @@ describe("TemplateGenerationProgressPage", () => {
     renderPage();
 
     expect(
-      screen.getByText("テンプレート 1 / 3 を生成しています"),
+      screen.getByText("ひな形 1 / 3 を生成しています"),
     ).toBeVisible();
     expect(screen.getByText("1〜2ページ")).toBeVisible();
     expect(screen.getByText("5〜6ページ")).toBeVisible();
-    expect(screen.queryByText(/分類|カテゴリ判定|タイプ判定/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/分類|テストの用途判定|タイプ判定/)).not.toBeInTheDocument();
   });
 
   it("uses the orientation correction and corrected-retry progress messages", () => {
@@ -76,7 +76,7 @@ describe("TemplateGenerationProgressPage", () => {
 
     rotating.units[1]!.status = "retryingAfterRotation";
     expect(generationProgressCopy(rotating).title).toBe(
-      "補正後のテンプレートを生成しています",
+      "補正後のひな形を生成しています",
     );
   });
 
@@ -136,7 +136,7 @@ describe("TemplateGenerationProgressPage", () => {
 
     expect(screen.getByText("作成予定が保存されています")).toBeVisible();
     fireEvent.click(
-      screen.getByRole("button", { name: "テンプレート生成を開始" }),
+      screen.getByRole("button", { name: "ひな形の作成を開始" }),
     );
 
     await waitFor(() =>

@@ -1776,6 +1776,118 @@ export type paths = {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/templates/series/catalog": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly put?: never;
+        readonly post: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody: {
+                readonly content: {
+                    readonly "application/json": components["schemas"]["SeriesNameRequest"];
+                };
+            };
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/templates/series/catalog/{seriesId}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path: {
+                    readonly seriesId: string;
+                };
+                readonly cookie?: never;
+            };
+            readonly requestBody: {
+                readonly content: {
+                    readonly "application/json": components["schemas"]["SeriesNameRequest"];
+                };
+            };
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly post?: never;
+        readonly delete: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path: {
+                    readonly seriesId: string;
+                };
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/templates/{templateId}/metadata": {
         readonly parameters: {
             readonly query?: never;
@@ -5974,6 +6086,7 @@ export type components = {
             readonly gradeLabel?: null | string;
             readonly course?: null | string;
             readonly testSeriesName?: null | string;
+            readonly requireExistingSeries?: boolean;
             readonly seriesTerm?: null | string;
             /** Format: int32 */
             readonly seriesRound?: null | number | string;
@@ -5991,6 +6104,8 @@ export type components = {
             readonly seriesTerm?: null | string;
             /** Format: int32 */
             readonly seriesRound?: null | number | string;
+            /** @default false */
+            readonly requireExistingSeries: boolean;
         };
         readonly CreateTemplateVersionApiRequest: {
             readonly sourceVersionId?: null | string;
@@ -6291,6 +6406,11 @@ export type components = {
             readonly enabled: boolean;
             readonly dryRun: null | boolean;
         };
+        readonly SeriesNameRequest: {
+            readonly name: null | string;
+            /** Format: int64 */
+            readonly revision: null | number | string;
+        };
         readonly SiteSettingsPatch: {
             readonly schoolName: null | string;
             readonly timeZone: null | string;
@@ -6363,6 +6483,7 @@ export type components = {
             readonly gradeLabel?: null | string;
             readonly course?: null | string;
             readonly testSeriesName?: null | string;
+            readonly requireExistingSeries?: boolean;
             readonly seriesTerm?: null | string;
             /** Format: int32 */
             readonly seriesRound?: null | number | string;

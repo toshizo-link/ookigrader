@@ -2883,6 +2883,27 @@ td > small {
 }
 
 /* Template list and wizard */
+.series-name-row,
+.series-manager__list li,
+.series-manager__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.series-name-row { align-items: flex-end; }
+.series-name-row > .field { flex: 1 1 190px; min-width: 0; }
+.series-manager { display: grid; gap: 16px; }
+.series-manager__list { list-style: none; margin: 0; padding: 0; }
+.series-manager__list li {
+  justify-content: space-between;
+  border-top: 1px solid var(--color-border);
+  padding-block: 12px;
+}
+.series-manager__list li > div:first-child { min-width: 0; flex: 1 1 150px; overflow-wrap: anywhere; }
+.series-manager__list small { display: block; margin-top: 3px; color: var(--color-muted); }
+
 .template-series-heading {
   margin: 0;
   border-block: 1px solid var(--color-border);

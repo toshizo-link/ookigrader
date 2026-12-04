@@ -43,7 +43,7 @@ describe("TemplateGenerationCreateRoute", () => {
     renderRoute();
 
     expect(
-      screen.getByText("テンプレート生成は現在停止しています"),
+      screen.getByText("ひな形の作成は現在停止しています"),
     ).toBeVisible();
     expect(screen.queryByText("create-template-surface")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "ひな形一覧へ戻る" })).toHaveAttribute(

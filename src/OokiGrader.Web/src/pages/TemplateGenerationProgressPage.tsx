@@ -115,14 +115,13 @@ export function TemplateGenerationProgressPage() {
       .map((unit) => ({
         templateId: unit.createdTemplateId as string,
         versionId: unit.createdTemplateVersionId as string,
-        title: unit.finalTemplateName || `テンプレート ${unit.sequence}`,
+        title: unit.finalTemplateName || `ひな形 ${unit.sequence}`,
       }));
 
   return (
     <div className="page template-generation-page">
       <PageHeader
-        eyebrow="テンプレート生成"
-        title="テンプレートの生成状況"
+        title="ひな形の作成状況"
         description={isActiveBatchStatus(batch.status)
           ? "この画面を離れても処理は続きます。"
           : undefined}
@@ -186,7 +185,7 @@ export function TemplateGenerationProgressPage() {
               disabled={starting}
               onClick={() => void startDraftBatch()}
             >
-              {starting ? "開始しています" : "テンプレート生成を開始"}
+              {starting ? "開始しています" : "ひな形の作成を開始"}
             </Button>
           }
         >
@@ -197,7 +196,7 @@ export function TemplateGenerationProgressPage() {
       {batch.status === "needsFinalCheck" ? (
         <InlineAlert
           tone="success"
-          title="すべてのテンプレートを生成しました"
+          title="すべてのひな形を生成しました"
           action={
             <Button
               size="small"
@@ -211,12 +210,12 @@ export function TemplateGenerationProgressPage() {
             </Button>
           }
         >
-          <p>テスト名と学年を確認してからテンプレートを作成します。</p>
+          <p>テスト名と学年を確認してからひな形を作成します。</p>
         </InlineAlert>
       ) : null}
 
       {batch.status === "completed" ? (
-        <InlineAlert tone="success" title="テンプレートを作成しました">
+        <InlineAlert tone="success" title="ひな形を作成しました">
           <p>各ひな形を開いて内容を編集し、「受付を開始」から使用できます。</p>
         </InlineAlert>
       ) : null}
@@ -248,7 +247,7 @@ export function TemplateGenerationProgressPage() {
         <div
           className="template-generation-progress-bar"
           role="progressbar"
-          aria-label="テンプレート生成の進み具合"
+          aria-label="ひな形作成の進み具合"
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progress}
@@ -270,7 +269,7 @@ export function TemplateGenerationProgressPage() {
         </div>
         {batch.testType === "other" ? (
           <div>
-            <dt>問題形式</dt>
+            <dt>解答形式</dt>
             <dd>{answerStyleLabel(batch.answerStyle)}</dd>
           </div>
         ) : null}
@@ -279,7 +278,7 @@ export function TemplateGenerationProgressPage() {
           <dd>{batch.sourcePageCount}ページ</dd>
         </div>
         <div>
-          <dt>テンプレート</dt>
+          <dt>ひな形</dt>
           <dd>{batch.expectedUnitCount}件</dd>
         </div>
       </dl>
@@ -287,7 +286,7 @@ export function TemplateGenerationProgressPage() {
       <Card className="template-generation-unit-card">
         <div className="template-generation-section-heading">
           <div>
-            <h2>生成するテンプレート</h2>
+            <h2>生成するひな形</h2>
             <p>1件ずつ独立して生成しています。</p>
           </div>
           {isActiveBatchStatus(batch.status) ? (
@@ -355,7 +354,7 @@ export function TemplateGenerationProgressPage() {
 
       {batch.status === "completed" && createdTemplates.length ? (
         <Card className="template-created-links">
-          <h2>作成したテンプレート</h2>
+          <h2>作成したひな形</h2>
           <div>
             {createdTemplates.map((template) => (
               <Link
@@ -383,7 +382,7 @@ export function generationProgressCopy(batch: TemplateGenerationBatch) {
   }
   if (batch.status === "draft") {
     return {
-      title: "テンプレート生成の開始待ちです",
+      title: "ひな形の作成を待っています",
       detail: "作成画面で固定された分割計画を確認してください。",
     };
   }
@@ -395,7 +394,7 @@ export function generationProgressCopy(batch: TemplateGenerationBatch) {
   }
   if (batch.units.some((unit) => unit.status === "retryingAfterRotation")) {
     return {
-      title: "補正後のテンプレートを生成しています",
+      title: "補正後のひな形を生成しています",
       detail: "向きを補正したページで1回だけ再試行しています。",
     };
   }
@@ -407,13 +406,13 @@ export function generationProgressCopy(batch: TemplateGenerationBatch) {
   }
   if (batch.status === "confirming") {
     return {
-      title: "テンプレートを作成しています",
+      title: "ひな形を作成しています",
       detail: "確認済みの内容をまとめて保存しています。",
     };
   }
   if (batch.status === "completed") {
     return {
-      title: "すべてのテンプレートを作成しました",
+      title: "すべてのひな形を作成しました",
       detail: "各ひな形は個別に編集し、「受付を開始」から使用できます。",
     };
   }
@@ -431,8 +430,8 @@ export function generationProgressCopy(batch: TemplateGenerationBatch) {
   }
   const completed = batch.completedUnitCount ?? 0;
   return {
-    title: `テンプレート ${completed} / ${batch.expectedUnitCount} を生成しています`,
-    detail: "テストタイプや分割位置のAI判定は行いません。",
+    title: `ひな形 ${completed} / ${batch.expectedUnitCount} を生成しています`,
+    detail: "指定したページから問題と模範解答を読み取っています。",
   };
 }
 

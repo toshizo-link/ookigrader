@@ -104,16 +104,16 @@ describe("template generation adapter", () => {
 
   it("describes each deterministic client preview", () => {
     expect(deterministicPlanMessage("hop", 4)).toBe(
-      "1ページごとに分割し、4件のテンプレートを生成します。",
+      "1ページごとに分割し、4件のひな形を生成します。",
     );
     expect(deterministicPlanMessage("step", 6)).toContain(
       "-1 / -2 / -3",
     );
     expect(deterministicPlanMessage("classPlacement", 1)).toBe(
-      "PDF全体から1件のテンプレートを生成します。",
+      "PDF全体から1件のひな形を生成します。",
     );
     expect(deterministicPlanMessage("other", 1)).toBe(
-      "PDF全体から1件のテンプレートを生成します。",
+      "PDF全体から1件のひな形を生成します。",
     );
   });
 

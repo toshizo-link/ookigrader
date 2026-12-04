@@ -86,7 +86,7 @@ describe("OrderedScanUploadBoard", () => {
 
     expect(screen.getByText("1答案 4ページ")).toBeVisible();
     expect(
-      screen.getByText("スキャン順が生徒のまとまりになります"),
+      screen.getByText("生徒ごとにページ順に並べてください"),
     ).toBeVisible();
     expect(await screen.findByText("見込み 2答案・完成 1答案")).toBeVisible();
     const first = screen.getByLabelText("答案 1");
@@ -198,11 +198,11 @@ describe("OrderedScanUploadBoard", () => {
     );
 
     expect(
-      await screen.findByText("送信済みバッチを復元しました"),
+      await screen.findByText("前回の取り込み状況"),
     ).toBeVisible();
-    expect(screen.getByText(/元のファイルを選び直さず/)).toBeVisible();
+    expect(screen.getByText(/「生徒ごとにまとめて採点へ」を押してください/)).toBeVisible();
     fireEvent.click(
-      screen.getByRole("button", { name: "答案を組み立てて採点へ" }),
+      screen.getByRole("button", { name: "生徒ごとにまとめて採点へ" }),
     );
 
     await waitFor(() => expect(finalize).toHaveBeenCalledWith("batch-1", 7));
@@ -232,7 +232,7 @@ describe("OrderedScanUploadBoard", () => {
 
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "取り消して次のバッチを追加",
+        name: "取り消して次の答案を取り込む",
       }),
     );
 

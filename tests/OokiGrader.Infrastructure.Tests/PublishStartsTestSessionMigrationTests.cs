@@ -226,7 +226,7 @@ public sealed class PublishStartsTestSessionMigrationTests
                     "20261125000100_0033_ProviderManagedBatchOutput",
                     "20261125000200_0034_RetireAutomaticAdjudication",
                     "20261130000000_0035_HaikuTemplatePassCount",
-                    "20261203000000_0036_TemplateSeries"],
+                    "20261203000000_0036_TemplateSeries", "20261203000100_0037_TemplateSeriesCatalog"],
                 await context.Database.GetPendingMigrationsAsync());
             Assert.False(context.Database.HasPendingModelChanges());
         }

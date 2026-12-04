@@ -47,7 +47,8 @@ public sealed record CreateTemplateGenerationBatchCommand(
     bool CorrectnessOnly = false,
     string? TestSeriesName = null,
     string? SeriesTerm = null,
-    int? SeriesRound = null);
+    int? SeriesRound = null,
+    bool RequireExistingSeries = false);
 
 public sealed record GenerateTemplateGenerationBatchCommand(
     string BatchId,
@@ -341,6 +342,9 @@ public sealed class TemplateGenerationBatchService
         if (command.SeriesRound.HasValue && command.SeriesRound.Value + plan.Max(unit => unit.StepSetIndex ?? unit.Sequence) - 1 > 999)
             throw Invalid("TEMPLATE_SERIES_INVALID", "回を確認してください", "作成される最後の回が999以下になるようにしてください。");
 
+        var seriesName = TemplateSeries.NormalizeName(command.TestSeriesName);
+        if (!await TemplateSeriesCatalog.PrepareAssignmentAsync(_db, seriesName, command.RequireExistingSeries, now, cancellationToken))
+            throw new TemplateGenerationBatchServiceException(409, "SERIES_MISSING", "テストタイプを選び直してください", TemplateSeriesCatalog.MissingMessage);
         var batchId = _ids.NewId();
         var planHash = ComputePlanHash(
             currentSource,
@@ -353,7 +357,7 @@ public sealed class TemplateGenerationBatchService
         var batch = new TemplateGenerationBatchEntity
         {
             Id = batchId,
-            TestSeriesName = TemplateSeries.NormalizeName(command.TestSeriesName),
+            TestSeriesName = seriesName,
             SeriesTerm = command.SeriesTerm,
             SeriesRound = command.SeriesRound,
             Status = TemplateGenerationBatchStatus.Draft,

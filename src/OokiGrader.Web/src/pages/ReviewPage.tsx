@@ -574,7 +574,7 @@ function NameReview({
                 )
               }
             >
-              この答案を代表にする
+              この答案を成績に使う
             </Button>
           </>
         }
@@ -585,12 +585,12 @@ function NameReview({
             {duplicateConflict?.existingAttemptNumber
               ? `（第${duplicateConflict.existingAttemptNumber}回）`
               : ""}
-            が代表答案として登録されています。
+            が成績の集計に使われています。
           </p>
         </InlineAlert>
         <p>
           「第{duplicateConflict?.nextAttemptNumber ?? 2}
-          回として登録」は既存答案を進捗に残し、この答案を別受験として保存します。「この答案を代表にする」は既存答案を受験回へ移し、この答案を進捗に使用します。
+          回として登録」を選ぶと、今の答案を成績に使い、この答案は別の受験分として保存します。「この答案を成績に使う」を選ぶと、以前の答案は受験履歴に残ります。
         </p>
       </Modal>
     </>
@@ -1115,7 +1115,7 @@ function FinalizeReview({
         open={confirmOpen}
         onClose={() => !working && setConfirmOpen(false)}
         title="答案を確定しますか？"
-        description="確定後は学習推移と帳票に反映されます。"
+        description="確定すると、成績の推移と採点結果一覧に反映されます。"
         size="small"
         footer={
           <>

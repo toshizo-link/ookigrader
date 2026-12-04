@@ -313,7 +313,7 @@ export function CrossSessionScanIntake({
         const queued = await orderedScanApi.finalize(staged.id, staged.rowVersion);
         const completed = await waitForTerminalBatch(queued);
         if (completed.status !== "completed") {
-          const detail = completed.issues[0]?.message || "仕分け後の答案を組み立てられませんでした。";
+          const detail = completed.issues[0]?.message || "仕分けたページを生徒ごとの答案にまとめられませんでした。";
           run.items.forEach((item) =>
             updateItem(item.id, { state: "failed", message: detail }),
           );
@@ -493,7 +493,7 @@ function IntakeStatus({ item }: { item: IntakeItem }) {
     ready: "受付先決定",
     needsReview: "受付先を確認",
     uploading: `送信中 ${item.progress}%`,
-    processing: "答案を組み立て中",
+    processing: "生徒ごとに答案を作成中",
     completed: "受付完了",
     failed: "要確認",
   };
@@ -568,7 +568,7 @@ async function waitForTerminalBatch(initial: OrderedScanBatchDetail) {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 1_000));
     current = await orderedScanApi.get(current.id);
   }
-  throw new Error("答案の組み立てが続いています。受付中テストの箱で進行状況を確認してください。");
+  throw new Error("生徒ごとの答案を作成しています。「テスト実施」から対象のテストを開いて状況を確認してください。");
 }
 
 function routingMessage(issueCode?: string | null) {

@@ -901,7 +901,7 @@ function roleDescription(role: StaffRole) {
     case "administrator":
       return "職員、設定、保存、すべての採点機能を管理できます。";
     case "teacher":
-      return "生徒、ひな形、採点、確定、帳票を操作できます。";
+      return "生徒やひな形を登録し、答案の採点・確定と結果PDFの出力ができます。";
     case "scanOperator":
       return "許可されたテスト実施で答案をアップロードできます。";
     case "readOnlyReviewer":
@@ -3019,7 +3019,7 @@ function StorageView({
           <Badge tone="warning">上限に含む</Badge>
           <span>答案画像と、その答案から作った一時的な派生画像</span>
           <Badge tone="neutral">上限に含まない</Badge>
-          <span>空欄ひな形、帳票、ログ、データベース、バックアップ</span>
+          <span>空欄のひな形、結果PDF、ログ、データベース、バックアップ</span>
         </div>
       </Card>
 
@@ -3050,7 +3050,7 @@ function StorageView({
       >
         <InlineAlert tone="warning">
           <p>
-            削除した答案画像は元に戻せません。採点結果、点数、訂正履歴、帳票は保持されます。
+            削除した答案画像は元に戻せません。採点結果、点数、訂正履歴、結果PDFは保存されます。
           </p>
         </InlineAlert>
         <p>

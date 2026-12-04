@@ -341,7 +341,7 @@ export function OrderedScanUploadBoard({
       setBatch(refreshed);
       if (failed) {
         setActionError(
-          "送信できなかったページがあります。並び順は固定されています。新しいバッチを作らず、再送してください。",
+          "送信できなかったページがあります。「再送」で同じ順番のまま送り直せます。",
         );
       }
     } catch (reason) {
@@ -405,7 +405,7 @@ export function OrderedScanUploadBoard({
       setActionError(
         reason instanceof Error
           ? reason.message
-          : "答案の組み立てを開始できませんでした。",
+          : "ページを生徒ごとの答案にまとめられませんでした。",
       );
     } finally {
       setWorking(false);
@@ -423,8 +423,8 @@ export function OrderedScanUploadBoard({
     if (
       !window.confirm(
         startOver
-          ? "このスキャンバッチを取り消してやり直しますか？答案に使われていない受信済みページは解放されます。"
-          : "このスキャンバッチを取り消しますか？受信済みページから答案は作成されません。",
+          ? "今回の取り込みを取り消してやり直しますか？ まだ答案に使っていないページは送り直しになります。"
+          : "今回の取り込みを取り消しますか？ 送信済みのページからは答案を作成しません。",
       )
     ) {
       return;
@@ -446,7 +446,7 @@ export function OrderedScanUploadBoard({
       setActionError(
         reason instanceof Error
           ? reason.message
-          : "スキャンバッチを取り消せませんでした。",
+          : "今回の取り込みを取り消せませんでした。",
       );
     } finally {
       setWorking(false);
@@ -493,7 +493,7 @@ export function OrderedScanUploadBoard({
         </InlineAlert>
       ) : (
         <>
-          <InlineAlert tone="warning" title="スキャン順が生徒のまとまりになります">
+          <InlineAlert tone="warning" title="生徒ごとにページ順に並べてください">
             <p>
               各生徒の答案を1ページ目から最後のページまで続けて並べてください。ページの種類や抜けは確認できますが、2ページ目以降だけでは別の生徒との取り違えを判定できません。
             </p>
@@ -501,7 +501,7 @@ export function OrderedScanUploadBoard({
           {!isOpen ? (
             <InlineAlert tone="warning" title="答案の受付は終了しています">
               <p>
-                新しいページの送信はできません。受信済みバッチの処理状況は引き続き確認できます。
+                新しいページの送信はできません。送信済みの答案の状況は引き続き確認できます。
               </p>
             </InlineAlert>
           ) : null}
@@ -726,7 +726,7 @@ export function OrderedScanUploadBoard({
                       disabled={working || !canFinalize}
                       leadingIcon="check"
                     >
-                      {working ? "処理中…" : "答案を組み立てて採点へ"}
+                      {working ? "処理中…" : "生徒ごとにまとめて採点へ"}
                     </Button>
                   </>
                 )}
@@ -739,21 +739,21 @@ export function OrderedScanUploadBoard({
           {batch ? (
             <div className="ordered-scan-batch-status">
               <div>
-                <strong>バッチの状態</strong>
+                <strong>今回の取り込み状況</strong>
                 <StatusBadge status={batch.status} />
                 <span>
                   {batch.itemCount}ページ・{batch.submissionIds.length}答案
                 </span>
               </div>
               {batch.status === "processing" ? (
-                <p>ページ順を検証し、答案を組み立てています。この画面を閉じても処理は続きます。</p>
+                <p>ページの順番を確認し、生徒ごとの答案にまとめています。この画面を閉じても処理は続きます。</p>
               ) : null}
               {!pages.length && batch.status === "draft" ? (
                 <p>
                   {serverUploadedCount} / {batch.itemCount}ページを受信済みです。
                   {serverReadyToFinalize
-                    ? "元のファイルを選び直さず、このまま組み立てを開始できます。"
-                    : "未送信のページがあるため、このバッチはまだ組み立てできません。"}
+                    ? "「生徒ごとにまとめて採点へ」を押してください。"
+                    : "すべてのページがそろうと採点に進めます。"}
                 </p>
               ) : null}
               {batch.issues.length ? (
@@ -775,7 +775,7 @@ export function OrderedScanUploadBoard({
               ) : null}
               {resetWithoutCleanup ? (
                 <Button variant="secondary" onClick={resetForNextBatch}>
-                  次のスキャンバッチを追加
+                  次の答案を取り込む
                 </Button>
               ) : cleanupBeforeReset ? (
                 <Button
@@ -783,7 +783,7 @@ export function OrderedScanUploadBoard({
                   onClick={() => void cancelBatch(true)}
                   disabled={working}
                 >
-                  取り消して次のバッチを追加
+                  取り消して次の答案を取り込む
                 </Button>
               ) : !pages.length && serverReadyToFinalize ? (
                 <Button
@@ -791,7 +791,7 @@ export function OrderedScanUploadBoard({
                   disabled={working}
                   leadingIcon="check"
                 >
-                  {working ? "処理中…" : "答案を組み立てて採点へ"}
+                  {working ? "処理中…" : "生徒ごとにまとめて採点へ"}
                 </Button>
               ) : null}
               {batch.status === "draft" ? (
@@ -800,7 +800,7 @@ export function OrderedScanUploadBoard({
                   onClick={() => void cancelBatch(false)}
                   disabled={working}
                 >
-                  このバッチを取り消す
+                  今回の取り込みを取り消す
                 </Button>
               ) : null}
             </div>
@@ -857,8 +857,8 @@ function RecoveredBatch({
     .sort((left, right) => left.inputOrdinal - right.inputOrdinal);
   return (
     <div className="ordered-scan-workspace">
-      <InlineAlert tone="info" title="送信済みバッチを復元しました">
-        <p>固定済みの読取順とサーバー側の処理状況を表示しています。</p>
+      <InlineAlert tone="info" title="前回の取り込み状況">
+        <p>送信済みのページを、スキャンした順に表示しています。</p>
       </InlineAlert>
       <div className="ordered-scan-groups ordered-scan-groups--recovered">
         {groups.map((group) => (

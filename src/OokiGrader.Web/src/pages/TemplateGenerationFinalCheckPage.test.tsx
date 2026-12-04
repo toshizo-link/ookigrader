@@ -68,11 +68,11 @@ describe("TemplateGenerationFinalCheckPage", () => {
       code: "TEMPLATE_DRAFT_INVALID", title: "生成結果を保存できませんでした",
     }));
     renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "テンプレートを作成" }));
+    fireEvent.click(screen.getByRole("button", { name: "ひな形を作成" }));
     expect(await screen.findByRole("link", { name: "生成状況で再試行する" }))
       .toHaveAttribute("href", "/templates/generation/batch-1");
     expect(state.reload).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "テンプレートを作成" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "ひな形を作成" })).toBeDisabled();
   });
 
   it("requires a grade only when filename and paper evidence are both missing", () => {
@@ -85,7 +85,7 @@ describe("TemplateGenerationFinalCheckPage", () => {
     ).toBeVisible();
     expect(screen.getByLabelText("学年")).toHaveValue("");
     expect(
-      screen.getByRole("button", { name: "テンプレートを作成" }),
+      screen.getByRole("button", { name: "ひな形を作成" }),
     ).toBeDisabled();
   });
 

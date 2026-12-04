@@ -20,6 +20,33 @@ namespace OokiGrader.IntegrationTests;
 public sealed class ResultPdfJobWorkerTests
 {
     [Fact]
+    public async Task RenamingTheVolumeInATestTitleMovesItsRecordedResultToTheMatchingRound()
+    {
+        await using var fixture = await ResultPdfWorkerFixture.CreateAsync();
+        var seeded = await fixture.SeedAsync();
+        await using var db = await fixture.CreateDbContextAsync();
+        var template = await db.TestTemplates.SingleAsync();
+        template.TestSeriesName = "5年理科予習シリーズ";
+        template.SeriesTerm = "upper"; // Previously selected in 0.9.29.
+        template.SeriesRound = 4;
+        (await db.TestSessions.SingleAsync()).MaximumMistakesToPass = 1;
+        await db.SaveChangesAsync();
+
+        var previous = await ResultReportSourceLoader.LoadAsync(db, seeded.SubmissionId, "previous",
+            DateTimeOffset.UtcNow, false, CancellationToken.None);
+        Assert.Equal("上4回", previous.Document.History!.Rows.Single().Cells[3].Label);
+
+        template.Title = "下巻 第4回　てこ";
+        await db.SaveChangesAsync();
+        var next = await ResultReportSourceLoader.LoadAsync(db, seeded.SubmissionId, "current",
+            DateTimeOffset.UtcNow, false, CancellationToken.None);
+        var cell = next.Document.History!.Rows.Single().Cells[3];
+        Assert.Equal("下4回", cell.Label);
+        Assert.Equal(new bool?[] { true }, cell.Attempts);
+        Assert.NotEqual(previous.SeriesHistoryFingerprint, next.SeriesHistoryFingerprint);
+    }
+
+    [Fact]
     public async Task SeriesHistoryUsesOnlyThisStudentsFinalizedAttemptsThroughThisReport()
     {
         await using var fixture = await ResultPdfWorkerFixture.CreateAsync();

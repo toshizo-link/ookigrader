@@ -66,11 +66,11 @@ describe("same-origin router", () => {
     render(
       <BrowserRouter>
         <Link to="/reports" onClick={(event) => event.preventDefault()}>
-          帳票
+          採点結果・PDF
         </Link>
       </BrowserRouter>,
     );
-    fireEvent.click(screen.getByRole("link", { name: "帳票" }));
+    fireEvent.click(screen.getByRole("link", { name: "採点結果・PDF" }));
     expect(window.location.pathname).toBe("/");
   });
 });

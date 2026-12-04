@@ -281,9 +281,8 @@ export function TemplateGenerationFinalCheckPage() {
   return (
     <div className="page template-generation-page">
       <PageHeader
-        eyebrow="テンプレート生成"
-        title={batch.status === "completed" ? "テンプレートを作成しました" : "生成結果の最終確認"}
-        description="学年と生成内容を確認します。HOP・STEP・クラス分けテストの名前は確定情報から自動で統一します。"
+        title={batch.status === "completed" ? "ひな形を作成しました" : "テスト名と学年の最終確認"}
+        description="HOP・STEP・クラス分けテストには、教科・学年・分割番号からテスト名が付きます。"
         backAction={
           <Link
             className="back-link"
@@ -317,8 +316,8 @@ export function TemplateGenerationFinalCheckPage() {
       ) : null}
 
       {batch.status === "completed" ? (
-        <InlineAlert tone="success" title="すべてのテンプレートを作成しました">
-          <p>STEPの各バリエーションも、それぞれ独立したテンプレートです。</p>
+        <InlineAlert tone="success" title="すべてのひな形を作成しました">
+          <p>STEPの各バリエーションも、それぞれ独立したひな形です。</p>
         </InlineAlert>
       ) : batch.status !== "needsFinalCheck" ? (
         <InlineAlert tone="warning" title="まだ最終確認できません">
@@ -339,7 +338,7 @@ export function TemplateGenerationFinalCheckPage() {
           </div>
           {batch.testType === "other" ? (
             <div>
-              <dt>問題形式</dt>
+              <dt>解答形式</dt>
               <dd>{answerStyleLabel(batch.answerStyle)}</dd>
             </div>
           ) : null}
@@ -362,7 +361,7 @@ export function TemplateGenerationFinalCheckPage() {
         <Card className="template-final-bulk-card">
           <div>
             <strong>未設定の学年をまとめて入力</strong>
-            <small>学年が競合している項目には適用しません。</small>
+            <small>ファイル名と用紙の学年が違うテストは、個別に選んでください。</small>
           </div>
           <select
             aria-label="まとめて適用する学年"
@@ -396,7 +395,7 @@ export function TemplateGenerationFinalCheckPage() {
                 <div>
                   <strong>STEPセット {setIndex}</strong>
                   <small>
-                    {units.map(pageRangeLabel).join("・")} を、教科・学年・固定枝番から命名します。
+                    {units.map(pageRangeLabel).join("・")} のテスト名に、順に -1・-2・-3 が付きます。
                   </small>
                 </div>
                 <div className="template-step-name-preview">
@@ -438,7 +437,7 @@ export function TemplateGenerationFinalCheckPage() {
             <Card className="template-final-unit-card" key={unit.id}>
               <header>
                 <div>
-                  <span>テンプレート {unit.sequence}</span>
+                  <span>ひな形 {unit.sequence}</span>
                   <h2>{finalName}</h2>
                 </div>
                 <div>
@@ -479,9 +478,9 @@ export function TemplateGenerationFinalCheckPage() {
                   </Field>
                 ) : (
                   <div className="template-final-readonly-field">
-                    <span>最終テンプレート名</span>
+                    <span>登録するテスト名</span>
                     <strong>{finalName}</strong>
-                    <small>教科・学年・分割番号から自動で決まり、変更できません。</small>
+                    <small>教科・学年・分割番号から自動で付けます。作成後は「テスト情報を編集」で変更できます。</small>
                   </div>
                 )}
 
@@ -579,7 +578,7 @@ export function TemplateGenerationFinalCheckPage() {
       {batch.status !== "completed" ? (
         <Card className="template-final-confirm-card">
           <div>
-            <strong>テンプレートを作成</strong>
+            <strong>ひな形を作成</strong>
             {validation.reasons.length ? (
               <ul>
                 {validation.reasons.map((reason) => (
@@ -587,7 +586,7 @@ export function TemplateGenerationFinalCheckPage() {
                 ))}
               </ul>
             ) : (
-              <p>{batch.expectedUnitCount}件を独立したテンプレートとして作成できます。</p>
+              <p>{batch.expectedUnitCount}件を独立したひな形として作成できます。</p>
             )}
           </div>
           <Button
@@ -596,14 +595,14 @@ export function TemplateGenerationFinalCheckPage() {
             disabled={!validation.confirmable || confirming || needsRegeneration}
             onClick={() => void confirmTemplates()}
           >
-            {confirming ? "テンプレートを作成しています" : "テンプレートを作成"}
+            {confirming ? "ひな形を作成しています" : "ひな形を作成"}
           </Button>
         </Card>
       ) : null}
 
       {batch.status === "completed" && createdTemplates.length ? (
         <Card className="template-created-links">
-          <h2>作成したテンプレート</h2>
+          <h2>作成したひな形</h2>
           <div>
             {createdTemplates.map((template) => (
               <Link
@@ -654,7 +653,7 @@ export function validateFinalCheck(
     reasons.push("すべての学年を選択してください。");
   }
   if (duplicates.length) {
-    reasons.push("重複しているテンプレート名を変更してください。");
+    reasons.push("重複しているテスト名を変更してください。");
   }
   if (dirtyUnits.size) {
     reasons.push("変更の自動保存が完了するまでお待ちください。");
@@ -823,6 +822,6 @@ function createdTemplateLinks(batch: TemplateGenerationBatch): CreatedTemplateLi
     .map((unit) => ({
       templateId: unit.createdTemplateId as string,
       versionId: unit.createdTemplateVersionId as string,
-      title: unit.finalTemplateName || `テンプレート ${unit.sequence}`,
+      title: unit.finalTemplateName || `ひな形 ${unit.sequence}`,
     }));
 }

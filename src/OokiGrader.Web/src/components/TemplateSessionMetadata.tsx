@@ -15,7 +15,7 @@ export function TemplateSessionMetadata({
   return (
     <dl className="reception-template-summary" aria-label="使用するひな形">
       <div className="reception-template-summary__title">
-        <dt>試験名</dt>
+        <dt>テスト名</dt>
         <dd>{template.title}</dd>
       </div>
       <div>
@@ -27,7 +27,7 @@ export function TemplateSessionMetadata({
         <dd>{displayValue(template.gradeLabel)}</dd>
       </div>
       <div>
-        <dt>カテゴリ</dt>
+        <dt>テストの用途</dt>
         <dd>{displayValue(template.category)}</dd>
       </div>
       <div>

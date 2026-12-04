@@ -5433,6 +5433,34 @@ namespace OokiGrader.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("OokiGrader.Infrastructure.Persistence.Entities.TemplateSeriesEntity", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(26)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("id")
+                        .IsFixedLength();
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("name");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("revision");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_template_series_name");
+
+                    b.ToTable("template_series", (string)null);
+                });
+
             modelBuilder.Entity("OokiGrader.Infrastructure.Persistence.Entities.TemplateSourceEntity", b =>
                 {
                     b.Property<string>("Id")

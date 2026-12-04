@@ -134,6 +134,8 @@ public sealed class ResultPdfRendererTests
         Assert.Contains(passed ? "合格1ミス" : "不合格2ミス", text, StringComparison.Ordinal);
         Assert.Contains("1ミスまで合格", text, StringComparison.Ordinal);
         Assert.Contains("5年理科予習シリーズ", text, StringComparison.Ordinal);
+        Assert.Contains("合否表", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("合否の記録", text, StringComparison.Ordinal);
         Assert.Contains("上12回", text, StringComparison.Ordinal);
         Assert.Contains("下12回", text, StringComparison.Ordinal);
         Assert.Contains("××○", text, StringComparison.Ordinal);

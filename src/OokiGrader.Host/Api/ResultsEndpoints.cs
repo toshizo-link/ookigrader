@@ -340,7 +340,7 @@ public static partial class ResultsEndpoints
                     StatusCodes.Status409Conflict,
                     "DUPLICATE_SUBMISSION_UNRESOLVED",
                     "重複答案の確認が必要です",
-                    "代表答案または受験回番号を決めてから確定してください。");
+                    "どの答案を成績に使うか選んでください。別の受験分として登録する場合は、受験回を指定してください。");
             }
         }
 

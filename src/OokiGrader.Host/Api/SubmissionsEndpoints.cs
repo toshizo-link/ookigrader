@@ -2176,7 +2176,7 @@ public static partial class SubmissionsEndpoints
                 "https://ooki-grader.local/problems/canonical-submission-duplicate",
             title: "同じ生徒の答案が既にあります",
             detail:
-                "既存答案を代表として残すか、この答案を別の受験回または代表答案として登録してください。",
+                "どちらの答案を成績に使うか選んでください。この答案を別の受験分として登録することもできます。",
             instance: context.Request.Path,
             extensions: new Dictionary<string, object?>
             {

@@ -92,10 +92,10 @@ describe("TemplateCreatePage", () => {
       target: { value: "国語" },
     });
 
-    expect(screen.getByLabelText("問題形式")).toBeVisible();
+    expect(screen.getByLabelText("解答形式")).toBeVisible();
     expect(container.querySelector('input[type="file"]')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("問題形式"), {
+    fireEvent.change(screen.getByLabelText("解答形式"), {
       target: { value: "fillBlank" },
     });
     expect(container.querySelector('input[type="file"]')).toBeInTheDocument();
@@ -103,7 +103,7 @@ describe("TemplateCreatePage", () => {
     fireEvent.change(screen.getByLabelText("問題用紙の形式"), {
       target: { value: "step" },
     });
-    expect(screen.queryByLabelText("問題形式")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("解答形式")).not.toBeInTheDocument();
   });
 
   it("carries Other fill-blank as the only configurable answer style", async () => {
@@ -121,7 +121,7 @@ describe("TemplateCreatePage", () => {
     fireEvent.change(screen.getByLabelText("教科"), {
       target: { value: "国語" },
     });
-    fireEvent.change(screen.getByLabelText("問題形式"), {
+    fireEvent.change(screen.getByLabelText("解答形式"), {
       target: { value: "fillBlank" },
     });
     fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
@@ -130,7 +130,7 @@ describe("TemplateCreatePage", () => {
       },
     });
 
-    await screen.findByText("PDF全体から1件のテンプレートを生成します。");
+    await screen.findByText("PDF全体から1件のひな形を生成します。");
     expect(mocks.createBatch).toHaveBeenCalledWith(
       expect.objectContaining({
         testType: "other",
@@ -154,7 +154,7 @@ describe("TemplateCreatePage", () => {
     });
 
     expect(
-      await screen.findByText("1ページごとに分割し、3件のテンプレートを生成します。"),
+      await screen.findByText("1ページごとに分割し、3件のひな形を生成します。"),
     ).toBeVisible();
     expect(mocks.createBatch).toHaveBeenCalledWith({
       sourceId: "upload-1",
@@ -180,7 +180,7 @@ describe("TemplateCreatePage", () => {
 
     expect(
       await screen.findByText(
-        "2ページごとに分割し、3件を1セットとして -1 / -2 / -3 を付けます。6件のテンプレートを生成します。",
+        "2ページごとに分割し、3件を1セットとして -1 / -2 / -3 を付けます。6件のひな形を生成します。",
       ),
     ).toBeVisible();
     expect(screen.getByText("1〜2ページ")).toBeVisible();
@@ -220,7 +220,7 @@ describe("TemplateCreatePage", () => {
         files: [new File(["pdf"], "HOP.pdf", { type: "application/pdf" })],
       },
     });
-    await screen.findByText("1ページごとに分割し、3件のテンプレートを生成します。");
+    await screen.findByText("1ページごとに分割し、3件のひな形を生成します。");
 
     fireEvent.change(screen.getByLabelText("教科"), {
       target: { value: "国語" },
@@ -239,7 +239,7 @@ describe("TemplateCreatePage", () => {
         screen.getByRole("button", { name: "この設定で再計画" }),
       ).toBeEnabled(),
     );
-    expect(screen.queryByRole("button", { name: "テンプレート生成を開始" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "ひな形の作成を開始" })).not.toBeInTheDocument();
   });
 
   it("starts the batch and navigates to its progress page", async () => {
@@ -251,7 +251,7 @@ describe("TemplateCreatePage", () => {
       },
     });
     const start = await screen.findByRole("button", {
-      name: "テンプレート生成を開始",
+      name: "ひな形の作成を開始",
     });
     fireEvent.click(start);
 

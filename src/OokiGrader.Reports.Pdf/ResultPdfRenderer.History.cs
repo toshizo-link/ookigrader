@@ -13,11 +13,11 @@ public sealed partial class ResultPdfRenderer
             return;
         }
 
-        var title = WrapText(canvas.Graphics, $"合否の記録　｜　{history.SeriesName}", fonts.Body, ContentWidth);
+        var title = WrapText(canvas.Graphics, $"合否表　{history.SeriesName}", fonts.Body, ContentWidth);
         var cells = history.Rows.SelectMany(row => row.Cells);
-        var legend = "○ 合格　× 不合格　空欄は結果なし";
+        var legend = "○ 合格　× 不合格　空欄：記録なし";
         if (cells.Any(cell => cell.Attempts.Contains(null))) legend += "　－ 判定なし";
-        if (cells.Any(cell => cell.Attempts.Count > 1)) legend += "　同じ回は左から受験順";
+        if (cells.Any(cell => cell.Attempts.Count > 1)) legend += "　再テストは受けた順に表示";
         const double titleLineHeight = 15;
         var headingHeight = titleLineHeight * title.Count + 17;
         var drawHeading = true;

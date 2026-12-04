@@ -343,7 +343,7 @@ export function SessionDetailPage() {
                 tone="warning"
               />
               <SummaryMetric
-                label="受信処理済み"
+                label="取り込み完了"
                 value={operatorSummary?.readyCount}
                 suffix="答案"
                 icon="check"
@@ -354,7 +354,7 @@ export function SessionDetailPage() {
           ) : (
             <>
               <SummaryMetric
-                label="アップロード"
+                label="取り込んだ答案"
                 value={summary.data?.submissionCount}
                 suffix="答案"
                 icon="upload"
@@ -511,7 +511,7 @@ export function SessionDetailPage() {
                               第{submission.attemptNumber}回
                             </Badge>
                           ) : submission.canonicalForSession ? (
-                            <Badge tone="success">代表答案</Badge>
+                            <Badge tone="success">成績に使う答案</Badge>
                           ) : null}
                         </div>
                       </td>

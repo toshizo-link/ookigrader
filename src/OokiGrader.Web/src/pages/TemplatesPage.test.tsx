@@ -185,7 +185,7 @@ describe("TemplatesPage template-generation capability", () => {
     renderPage();
 
     expect(
-      screen.getByText("現在は、このブラウザで開始・表示した作業を復元しています。"),
+      screen.getByText("現在は、このブラウザで開いたひな形の作成状況を表示しています。"),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "生成状況を見る" })).toHaveAttribute(
       "href",
@@ -297,7 +297,7 @@ describe("TemplatesPage list controls", () => {
 
     expect(screen.getByLabelText("ひな形の状態")).toHaveValue("archived");
     expect(screen.getByLabelText("教科")).toHaveValue("理科");
-    expect(screen.getByLabelText("カテゴリ")).toHaveValue("HOP");
+    expect(screen.getByLabelText("テストの用途")).toHaveValue("HOP");
     expect(screen.getByLabelText("コース")).toHaveValue("本科");
     expect(screen.getByLabelText("学年")).toHaveValue("小4");
     expect(screen.getByLabelText("問題用紙の形式")).toHaveValue("step");

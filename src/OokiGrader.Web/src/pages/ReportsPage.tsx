@@ -372,7 +372,7 @@ export function ReportsPage() {
         }
       : undefined,
     subject ? { key: "subject", label: "教科", value: subject } : undefined,
-    category ? { key: "category", label: "カテゴリ", value: category } : undefined,
+    category ? { key: "category", label: "テストの用途", value: category } : undefined,
     course ? { key: "course", label: "コース", value: course } : undefined,
     classFilter ? { key: "class", label: "クラス", value: classFilter } : undefined,
   ].filter((value): value is { key: string; label: string; value: string } => Boolean(value));
@@ -597,9 +597,8 @@ export function ReportsPage() {
   return (
     <div className="page reports-page">
       <PageHeader
-        eyebrow="結果・帳票"
-        title="帳票"
-        description="確定済み結果を探し、生徒別結果PDFをまとめて出力できます。"
+        title="採点結果・PDF"
+        description="確定した採点結果や合否表を確認し、生徒ごとの結果PDFをまとめて出力できます。"
       />
       {exportStatus && (!bulkExportId || exportStatus.id === bulkExportId) ? (
         <InlineAlert
@@ -735,7 +734,7 @@ export function ReportsPage() {
             onCommit={(value) => list.updateParam("subject", value)}
           />
           <FilterTextInput
-            label="カテゴリ"
+            label="テストの用途"
             value={category}
             suggestions={categories}
             onCommit={(value) => list.updateParam("category", value)}

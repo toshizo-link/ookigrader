@@ -41,6 +41,54 @@ public sealed class TemplateWorkflowTests
         JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task TeacherManagesCategoriesIndependentlyAndReclassifiesTemplatesWithoutRemovingTheirVersions()
+    {
+        await using var app = await TemplateTestApplication.CreateAsync();
+        const string catalog = "/api/v1/templates/series/catalog";
+        var create = new { name = " ５年理科予習シリーズ " };
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.SendAsync(HttpMethod.Post, catalog, "scanOperator", create)).StatusCode);
+        var created = await app.SendAsync(HttpMethod.Post, catalog, "teacher", create);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var series = await ReadJsonAsync(created);
+        var name = RequiredString(series, "name");
+        Assert.Equal("5年理科予習シリーズ", name);
+        var id = RequiredString(series, "id");
+        var path = catalog + "/" + id;
+        var originalEtag = RequiredEtag(created);
+        Assert.Equal(HttpStatusCode.Conflict, (await app.SendAsync(HttpMethod.Post, catalog, "teacher", new { name })).StatusCode);
+        var emptyCatalog = await ReadJsonAsync(await app.SendAsync(HttpMethod.Get, catalog, "teacher"));
+        Assert.Equal(0, Assert.Single(emptyCatalog.GetProperty("items").EnumerateArray()).GetProperty("templateCount").GetInt32());
+
+        var (templateId, versionId) = await CreateTemplateAndVersionAsync(app, addBlankSource: false);
+        var templatePath = "/api/v1/templates/" + templateId;
+        var templateEtag = RequiredEtag(await app.SendAsync(HttpMethod.Get, templatePath, "teacher"));
+        var assigned = await app.SendAsync(HttpMethod.Put, templatePath + "/metadata", "teacher",
+            new { title = "上巻 第3回", subject = "理科", testSeriesName = name, requireExistingSeries = true, seriesRound = 3 }, templateEtag);
+        Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
+        var renamed = await app.SendAsync(HttpMethod.Put, path, "teacher", new { name = "理科予習" }, originalEtag);
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        var renamedSeries = await ReadJsonAsync(renamed);
+        Assert.Equal(id, RequiredString(renamedSeries, "id"));
+        Assert.Equal(1, renamedSeries.GetProperty("templateCount").GetInt32());
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await app.SendAsync(HttpMethod.Delete, path, "teacher", etag: originalEtag)).StatusCode);
+        var detail = await ReadJsonAsync(await app.SendAsync(HttpMethod.Get, templatePath, "teacher"));
+        Assert.Equal("理科予習", RequiredString(detail, "testSeriesName"));
+        Assert.Equal(3, detail.GetProperty("seriesRound").GetInt32());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await app.SendAsync(HttpMethod.Delete, path, "teacher", etag: RequiredEtag(renamed))).StatusCode);
+        var detached = await app.SendAsync(HttpMethod.Get, templatePath, "teacher");
+        var saved = await ReadJsonAsync(detached);
+        Assert.Equal("上巻 第3回", RequiredString(saved, "title"));
+        Assert.Equal(versionId, RequiredString(saved, "activeVersionId"));
+        Assert.True(!saved.TryGetProperty("testSeriesName", out var assignedName) || assignedName.ValueKind == JsonValueKind.Null);
+        var staleChoice = new { title = "春期", subject = "理科", testSeriesName = "理科予習", requireExistingSeries = true, defaultPointsMilli = 1000 };
+        Assert.Equal(HttpStatusCode.Conflict, (await app.SendAsync(HttpMethod.Post, "/api/v1/templates", "teacher", staleChoice)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await app.SendAsync(HttpMethod.Put, templatePath + "/metadata", "teacher", staleChoice, RequiredEtag(detached))).StatusCode);
+        var options = await ReadJsonAsync(await app.SendAsync(HttpMethod.Get, "/api/v1/templates/series", "teacher"));
+        Assert.Empty(options.EnumerateArray());
+    }
+
+    [Fact]
     public async Task TeacherCanOrganizeExistingTemplatesAndCorrectTheirMetadataWithoutLosingTheVersion()
     {
         await using var app = await TemplateTestApplication.CreateAsync();

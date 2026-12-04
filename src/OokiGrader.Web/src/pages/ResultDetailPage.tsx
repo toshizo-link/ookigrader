@@ -222,11 +222,11 @@ export function ResultDetailPage() {
             ? `${student.displayName}さんの結果`
             : `${student.displayName}の結果`
         }
-        description={`第${data.templateVersionNumber || "—"}版の採点基準・結果改訂 ${data.resultRevision}`}
+        description={`採点基準 第${data.templateVersionNumber || "—"}版　採点結果 第${data.resultRevision}版`}
         backAction={
           <Link className="back-link" to="/reports">
             <Icon name="arrowLeft" size={17} />
-            帳票一覧へ
+            採点結果一覧へ
           </Link>
         }
         actions={
@@ -246,7 +246,7 @@ export function ResultDetailPage() {
                   variant="secondary"
                   onClick={() => setAssignmentOpen(true)}
                 >
-                  生徒を変更
+                  答案の生徒を変更
                 </Button>
                 <Button
                   variant="secondary"
@@ -268,7 +268,7 @@ export function ResultDetailPage() {
                 !canCorrect
                   ? "PDFの作成には先生または管理者の権限が必要です"
                   : capabilities.data?.reports.pdfExport === false
-                    ? "PDF帳票は管理者設定で無効です"
+                    ? "管理者設定で結果PDFの作成が無効になっています"
                     : undefined
               }
             >
@@ -442,7 +442,7 @@ export function ResultDetailPage() {
             <span>
               <Icon name="check" size={30} />
             </span>
-            <h3>PDFを確認しました</h3>
+            <h3>結果PDFをダウンロードできます</h3>
             <p>日本語フォントを埋め込んだ結果PDFをダウンロードできます。</p>
           </div>
         ) : (
@@ -475,8 +475,8 @@ export function ResultDetailPage() {
       <Modal
         open={assignmentOpen}
         onClose={() => !assignmentWorking && setAssignmentOpen(false)}
-        title="割り当てる生徒を変更"
-        description="確定済みの得点は維持され、変更前後の生徒IDと理由が監査履歴に残ります。"
+        title="答案の生徒を変更"
+        description="確定済みの得点は維持され、変更前後の生徒IDと理由が変更履歴に残ります。"
         size="small"
       >
         <form onSubmit={reassignStudent}>
@@ -580,7 +580,7 @@ export function ResultDetailPage() {
         open={reopenOpen}
         onClose={() => !reopenWorking && setReopenOpen(false)}
         title="確定済みの答案を開き直す"
-        description="変更理由は監査履歴に記録され、以前の結果も残ります。"
+        description="変更理由は変更履歴に記録され、以前の結果も残ります。"
         size="small"
       >
         <form onSubmit={reopen}>

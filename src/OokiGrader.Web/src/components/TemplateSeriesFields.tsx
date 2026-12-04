@@ -1,8 +1,9 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { useApiQuery } from "../hooks/useApiQuery";
 import { api } from "../lib/api";
 import type { TemplateSeriesMetadata } from "../types";
-import { Field } from "./ui";
+import { createSeries, SeriesNameField } from "./TemplateSeriesManager";
+import { Button, Field, InlineAlert } from "./ui";
 
 export function useTemplateSeriesNames() {
   return useApiQuery<string[]>("template-series", async signal => {
@@ -16,33 +17,61 @@ export function seriesRoundLabel(term?: string | null, round?: number | null) {
   return round == null ? volume : `${volume || "第"}${round}回`;
 }
 
-export function TemplateSeriesFields({ value, onChange, disabled = false, batch = false }: {
+export function TemplateSeriesFields({ value, onChange, adding, onAddingChange, disabled = false, batch = false }: {
   value: TemplateSeriesMetadata;
   onChange: (next: TemplateSeriesMetadata) => void;
+  adding: boolean;
+  onAddingChange: (adding: boolean) => void;
   disabled?: boolean;
   batch?: boolean;
 }) {
   const names = useTemplateSeriesNames();
   const id = useId();
-  const hasName = Boolean(value.testSeriesName?.trim());
+  const [newName, setNewName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  function changeCategory(name: string) {
+    onChange(name ? { testSeriesName: name, seriesRound: value.seriesRound } : {});
+  }
+
+  async function add() {
+    if (!newName.trim() || disabled || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      const created = await createSeries(newName);
+      changeCategory(created.name);
+      setNewName("");
+      onAddingChange(false);
+      names.reload();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "テストタイプを追加できませんでした。");
+    } finally { setSaving(false); }
+  }
   return <div className="form-grid">
-    <Field htmlFor={id} label="テストタイプ（教材・シリーズ）" hint="登録済みの名前を選ぶか、新しい名前を入力してください。">
-      <input id={id} list={`${id}-names`} value={value.testSeriesName || ""} disabled={disabled} maxLength={200}
-        placeholder="例：5年理科予習シリーズ"
-        onChange={event => onChange(event.target.value.trim() ? { ...value, testSeriesName: event.target.value } : {})} />
-      <datalist id={`${id}-names`}>{names.data?.map(name => <option key={name} value={name} />)}</datalist>
-    </Field>
-    {hasName && <div className="form-grid form-grid--2">
-      <Field htmlFor={`${id}-term`} label="巻">
-        <select id={`${id}-term`} value={value.seriesTerm || ""} disabled={disabled}
-          onChange={event => onChange({ ...value, seriesTerm: event.target.value === "upper" ? "upper" : event.target.value === "lower" ? "lower" : null })}>
-          <option value="">指定なし</option><option value="upper">上</option><option value="lower">下</option>
+    {adding ? <div className="series-name-row">
+      <SeriesNameField label="新しいテストタイプ名" name={newName} onChange={setNewName} disabled={saving}
+        onSubmit={() => void add()} />
+      <Button type="button" size="small" disabled={!newName.trim() || saving} onClick={() => void add()}>追加して選択</Button>
+      <Button type="button" size="small" variant="quiet" disabled={saving}
+        onClick={() => { onAddingChange(false); setError(""); setNewName(""); }}>戻る</Button>
+    </div> : <div className="series-name-row">
+      <Field htmlFor={id} label="テストタイプ（教材・シリーズ）">
+        <select id={id} value={value.testSeriesName || ""} disabled={disabled} onChange={event => changeCategory(event.target.value)}>
+          <option value="">指定なし</option>
+          {[...new Set([...(names.data ?? []), ...(value.testSeriesName ? [value.testSeriesName] : [])])].map(name =>
+            <option key={name} value={name}>{name}</option>)}
         </select>
       </Field>
-      <Field htmlFor={`${id}-round`} label={batch ? "開始回" : "回"} hint={batch ? "複数回分をまとめて作ると、この回から順番に割り当てます。" : undefined}>
+      <Button type="button" size="small" variant="secondary" disabled={disabled} onClick={() => onAddingChange(true)}>テストタイプを追加</Button>
+    </div>}
+    {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+    {names.status === "error" && !adding && <InlineAlert tone="warning" action={
+      <Button type="button" size="small" variant="secondary" onClick={names.reload}>読み直す</Button>}>テストタイプを読み込めませんでした。</InlineAlert>}
+    {!adding && value.testSeriesName && <Field htmlFor={`${id}-round`} label={batch ? "開始回" : "回"} hint={batch ? "複数回分をまとめて作ると、この回から順番に割り当てます。" : undefined}>
         <input id={`${id}-round`} type="number" min={1} max={999} step={1} value={value.seriesRound ?? ""} disabled={disabled}
           onChange={event => onChange({ ...value, seriesRound: event.target.value ? Number(event.target.value) : null })} />
-      </Field>
-    </div>}
+      </Field>}
   </div>;
 }

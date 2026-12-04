@@ -54,7 +54,7 @@ const navigation: NavItem[] = [
   },
   {
     to: "/reports",
-    label: "帳票",
+    label: "採点結果・PDF",
     icon: "reports",
     roles: ["administrator", "teacher", "readOnlyReviewer"],
   },

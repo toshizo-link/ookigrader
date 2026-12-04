@@ -11,7 +11,7 @@ namespace OokiGrader.Reports.Pdf;
 
 public sealed partial class ResultPdfRenderer : IResultPdfRenderer
 {
-    public const string CurrentRendererVersion = "pdfsharp-6.2.4-layout-6";
+    public const string CurrentRendererVersion = "pdfsharp-6.2.4-layout-7";
     private const double PageWidth = 595.28;
     private const double PageHeight = 841.89;
     private const double MarginLeft = 42;
@@ -276,7 +276,7 @@ public sealed partial class ResultPdfRenderer : IResultPdfRenderer
         ReportFonts fonts)
     {
         var studentAnswerText = string.IsNullOrWhiteSpace(question.RecognizedAnswer)
-            ? question.Outcome == "blank" ? "（空欄）" : "（認識なし）"
+            ? question.Outcome == "blank" ? "（空欄）" : "（読み取り結果なし）"
             : question.RecognizedAnswer!;
         var modelAnswerText = question.ModelAnswers is { Count: > 0 }
             ? string.Join(" ／ ", question.ModelAnswers)
@@ -480,7 +480,7 @@ public sealed partial class ResultPdfRenderer : IResultPdfRenderer
             PageWidth - MarginLeft - MarginRight,
             height);
         canvas.Graphics.DrawString(
-            "設問結果はありません。",
+            "問題ごとの採点結果はありません。",
             fonts.Body,
             new XSolidBrush(MutedInk),
             new XRect(

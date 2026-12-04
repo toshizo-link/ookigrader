@@ -43,6 +43,13 @@ public sealed class StudentAliasEntity
     public StudentEntity Student { get; set; } = null!;
 }
 
+public sealed class TemplateSeriesEntity : IRevisionedEntity
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public long Revision { get; set; } = 1;
+}
+
 public sealed class TestTemplateEntity : IRevisionedEntity, IUpdatedEntity
 {
     public string? TestSeriesName { get; set; }
