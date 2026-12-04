@@ -5,7 +5,16 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { Link, useSearchParams } from "../router";
+import { Link, useLocation, useSearchParams } from "../router";
+import { WorkflowBackLink, useWorkflowReturn } from "../components/WorkflowBackLink";
+import { FinalizeSubmissionDialog } from "../components/FinalizeSubmissionDialog";
+import { ReviewGroups } from "../components/ReviewGroups";
+import { FilterDisclosure, ListPagination } from "../components/ListControls";
+import { useListQueryState } from "../hooks/useListQueryState";
+import { gradingReasonText } from "../lib/gradingReason";
+import { focusReviewDetail } from "../lib/focusReviewDetail";
+import "../styles/reception.css";
+import "../styles/reviewLists.css";
 import { useSession } from "../auth/SessionContext";
 import { Icon } from "../components/Icon";
 import {
@@ -28,7 +37,6 @@ import { useApiQuery } from "../hooks/useApiQuery";
 import { ApiError, api, asPaged, newIdempotencyKey } from "../lib/api";
 import {
   classNames,
-  formatDate,
   formatPoints,
 } from "../lib/format";
 import type {
@@ -38,54 +46,36 @@ import type {
   PagedResponse,
   ReviewCounts,
   StudentSummary,
-  SubmissionSummary,
 } from "../types";
 
-type ReviewTab = "name" | "grading" | "finalize";
-type ReviewMode = "question" | "paper";
+type ReviewTab = "all" | "name" | "grading";
 
 export function ReviewPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const { hasAnyRole } = useSession();
   const canGrade = hasAnyRole("administrator", "teacher");
-  const requested = searchParams.get("tab") as ReviewTab | null;
-  const tab: ReviewTab =
-    requested === "grading" || requested === "finalize"
-      ? canGrade
-        ? requested
-        : "name"
-      : "name";
+  const requested = searchParams.get("tab");
+  const tab: ReviewTab = !canGrade || requested === "name" ? "name"
+    : requested === "grading" ? "grading" : "all";
   const submissionParam = searchParams.get("submission");
+  const questionId = searchParams.get("questionId");
+  const finalizing = canGrade && requested === "finalize" && submissionParam;
+  const parentParams = new URLSearchParams(searchParams);
+  for (const key of ["questionId", "answer", "submission", "page", "pageSize", "cursor", "trail"]) parentParams.delete(key);
+  const nameListParams = new URLSearchParams(searchParams);
+  nameListParams.delete("submission");
+  nameListParams.set("tab", "name");
+  const fallback = questionId ? `/review?${parentParams}` : tab === "name" ? `/review?${nameListParams}` : "/review";
+  const returnTarget = useWorkflowReturn(fallback);
+  const inDetail = Boolean(searchParams.get("group") || submissionParam || questionId || requested === "finalize");
+  const fromTest = tab === "grading" && searchParams.has("templateId") &&
+    location.previousHref?.startsWith("/review?") && new URLSearchParams(location.previousHref.split("?")[1]).has("group");
 
   const reviewCounts = useApiQuery<ReviewCounts>(
     "review-counts",
     (signal) => api.get("/review/counts", undefined, signal),
   );
-  const nameQueue = useApiQuery<PagedResponse<NameReviewItem>>(
-    "review-name",
-    async (signal) =>
-      asPaged(await api.get("/review/name", { pageSize: 100 }, signal)),
-    tab === "name",
-  );
-  const gradeQueue = useApiQuery<PagedResponse<GradeReviewItem>>(
-    "review-grading",
-    async (signal) =>
-      asPaged(await api.get("/review/grading", { pageSize: 100 }, signal)),
-    tab === "grading" && canGrade,
-  );
-  const finalizeQueue = useApiQuery<PagedResponse<SubmissionSummary>>(
-    "review-finalize",
-    async (signal) =>
-      asPaged(
-        await api.get(
-          "/submissions",
-          { state: "readyToFinalize", pageSize: 100 },
-          signal,
-        ),
-      ),
-    tab === "finalize" && canGrade,
-  );
-
   useEffect(() => {
     function handleStatus(event: Event) {
       const detail = (event as CustomEvent<{ type?: string }>).detail;
@@ -96,92 +86,172 @@ export function ReviewPage() {
     return () => window.removeEventListener("ooki:status", handleStatus);
   }, [reviewCounts.reload]);
 
-  const counts = {
-    name:
-      reviewCounts.data?.needsNameReview ??
-      nameQueue.data?.totalApproximate ??
-      nameQueue.data?.items.length,
-    grading:
-      reviewCounts.data?.needsGradeReview ??
-      gradeQueue.data?.totalApproximate ??
-      gradeQueue.data?.items.length,
-    finalize:
-      reviewCounts.data?.readyToFinalize ??
-      finalizeQueue.data?.totalApproximate ??
-      finalizeQueue.data?.items.length,
-  };
 
   function setTab(value: ReviewTab) {
-    const next = new URLSearchParams(searchParams);
-    next.set("tab", value);
-    next.delete("submission");
-    setSearchParams(next, { replace: true });
+    if (value === tab) return;
+    const next = new URLSearchParams();
+    if (value !== "all") next.set("tab", value);
+    setSearchParams(next);
   }
 
   return (
     <div className="page review-page">
       <PageHeader
-        eyebrow="確認待ち"
-        title="採点待ち・確認"
-        description="不確かな項目だけを先生が確認します。判断は履歴に残ります。"
+        title={finalizing ? "答案の確定" : tab === "name" && submissionParam ? "氏名の確認" : "答案一覧・確認"}
+        backAction={inDetail || fromTest ? <WorkflowBackLink fallbackHref={fallback} /> : undefined}
       />
-      <Tabs
+      {!inDetail && <Tabs
         value={tab}
         onChange={setTab}
         label="確認内容"
         tabs={[
-          { value: "name", label: "生徒名", count: counts.name },
+          ...(canGrade ? [{ value: "all" as const, label: "答案一覧" }] : []),
           ...(canGrade
             ? [
                 {
                   value: "grading" as const,
-                  label: "採点",
-                  count: counts.grading,
-                },
-                {
-                  value: "finalize" as const,
-                  label: "確定",
-                  count: counts.finalize,
+                  label: "問題一覧",
+                  count: reviewCounts.data?.pendingQuestionCount,
                 },
               ]
             : []),
+          { value: "name", label: "氏名確認", count: reviewCounts.data?.needsNameReview },
         ]}
-      />
+      />}
       {tab === "name" ? (
-        <NameReview
-          query={nameQueue}
+        <NameQueue
           preferredSubmission={submissionParam || undefined}
-          onQueueChanged={reviewCounts.reload}
+          onQueueChanged={() => { reviewCounts.reload(); if (submissionParam) returnTarget.goBack(); }}
         />
       ) : null}
       {tab === "grading" && canGrade ? (
-        <GradeReview
-          query={gradeQueue}
-          preferredSubmission={submissionParam || undefined}
-          onQueueChanged={reviewCounts.reload}
-        />
+        <QuestionQueue onQueueChanged={reviewCounts.reload} />
       ) : null}
-      {tab === "finalize" && canGrade ? (
-        <FinalizeReview
-          query={finalizeQueue}
-          preferredSubmission={submissionParam || undefined}
-          onQueueChanged={reviewCounts.reload}
-        />
-      ) : null}
+      {tab === "all" && (finalizing ? (
+        <FinalizeSubmissionDialog key={finalizing} submissionId={finalizing} onClose={returnTarget.goBack}
+          onFinalized={() => { reviewCounts.reload(); returnTarget.goBack(); }} />
+      ) : <ReviewGroups onlyFinalize={requested === "finalize"} onActionComplete={reviewCounts.reload} />)}
     </div>
   );
 }
 
+const nameSorts = ["oldest", "newest", "test", "name"];
+const questionSorts = ["question", "-question", "test", "-count"];
+const nameOptions = {
+  allowedSorts: nameSorts, defaultSort: "oldest", enumParams: { tab: ["name"] },
+  textParams: ["submission", "templateId"], defaultPageSize: 25,
+};
+const questionOptions = {
+  allowedSorts: questionSorts, defaultSort: "question", enumParams: { tab: ["grading"] },
+  textParams: ["questionId", "answer", "templateId", "studentId", "submission"], defaultPageSize: 100,
+};
+const sortLabels: Record<string, string> = {
+  oldest: "受付が古い順", newest: "受付が新しい順", test: "テスト名順", name: "読み取った氏名順",
+  question: "問題番号順", "-question": "問題番号の逆順", "-count": "確認待ちが多い順",
+};
+
+function ReviewListTools({ list, kind, sorts }: {
+  list: ReturnType<typeof useListQueryState>; kind: "question" | "name"; sorts: string[];
+}) {
+  const tests = useApiQuery<{ items: { groupId: string; label: string }[] }>("review-filter-tests",
+    signal => api.get("/review/groups", { groupBy: "template" }, signal));
+  const filter = list.searchParams.get("templateId") || "";
+  return <div className="review-list-tools">
+    <SearchInput value={list.search} onChange={list.setSearch} label={kind === "question" ? "問題を検索" : "答案の氏名を検索"}
+      placeholder={kind === "question" ? "テスト名・問題・生徒名・番号で検索" : "氏名・番号・テスト名で検索"} />
+    <FilterDisclosure label="絞り込み・並び替え" count={Number(Boolean(filter)) + Number(list.sort !== sorts[0])}>
+      <div className="list-sort-controls">
+        <label><span>テスト</span><select value={filter} onChange={e => list.updateParam("templateId", e.target.value)}>
+          <option value="">すべてのテスト</option>
+          {tests.data?.items.map(test => <option key={test.groupId} value={test.groupId}>{test.label}</option>)}
+          {filter && !tests.data?.items.some(test => test.groupId === filter) && <option value={filter}>選択中のテスト</option>}
+        </select></label>
+        <label><span>並び順</span><select value={list.sort} onChange={e => list.updateParam("sort", e.target.value === sorts[0] ? "" : e.target.value)}>
+          {sorts.map(value => <option key={value} value={value}>{sortLabels[value]}</option>)}
+        </select></label>
+      </div>
+    </FilterDisclosure>
+  </div>;
+}
+
+function NameQueue({ preferredSubmission, onQueueChanged }: { preferredSubmission?: string; onQueueChanged: () => void }) {
+  const list = useListQueryState(nameOptions);
+  const params = preferredSubmission ? { submissionId: preferredSubmission } : {
+    q: list.searchParams.get("q") || undefined, templateId: list.searchParams.get("templateId") || undefined,
+    sort: list.sort, pageSize: list.pageSize, cursor: list.cursor,
+  };
+  const query = useApiQuery<PagedResponse<NameReviewItem>>(JSON.stringify(["name-queue", params]),
+    async signal => asPaged(await api.get("/review/name", params, signal)));
+  if (preferredSubmission) return <NameReview key={preferredSubmission} query={query} submissionId={preferredSubmission} onQueueChanged={onQueueChanged} />;
+  return <Card className="review-overview">
+    <ReviewListTools list={list} kind="name" sorts={nameSorts} />
+    {query.status === "loading" ? <LoadingState label="答案を読み込んでいます" />
+      : query.status === "error" ? <ErrorState error={query.error} onRetry={query.reload} />
+      : query.data?.items.length ? <ul className="review-overview-list">{query.data.items.map(item => {
+        const next = new URLSearchParams(list.searchParams);
+        next.set("tab", "name");
+        next.set("submission", item.submissionId);
+        return <li key={item.id}><Link to={`/review?${next}`}>
+          <div><small>{item.testTitle || item.originalFileName}</small>
+            <strong>{item.transcription || "判読できない氏名"}{item.transcribedStudentNumber ? `（${item.transcribedStudentNumber}）` : ""}</strong></div>
+          <Badge tone="neutral">{item.candidates.length ? `候補${item.candidates.length}名` : "候補なし"}</Badge><Icon name="chevronRight" size={17} />
+        </Link></li>;
+      })}</ul> : <EmptyState icon="check" title="該当する答案はありません" description="" />}
+    {(list.page > 1 || query.data?.nextCursor) && <ListPagination
+      page={list.page} pageSize={list.pageSize} itemCount={query.data?.items.length ?? 0} totalApproximate={query.data?.totalApproximate}
+      hasNext={list.canNavigateNext(query.data?.nextCursor)} canGoPrevious={list.canGoPrevious}
+      onNext={() => list.nextPage(query.data?.nextCursor)} onPrevious={list.previousPage} onPageSizeChange={list.setPageSize}
+    />}
+  </Card>;
+}
+
+interface QuestionReviewGroup { id: string; label: string; questionText: string; testTitle: string; count: number; }
+
+function QuestionQueue({ onQueueChanged }: { onQueueChanged: () => void }) {
+  const list = useListQueryState(questionOptions);
+  const questionId = list.searchParams.get("questionId");
+  const filters = {
+    q: list.searchParams.get("q") || undefined, templateId: list.searchParams.get("templateId") || undefined,
+    studentId: list.searchParams.get("studentId") || undefined,
+  };
+  const groups = useApiQuery<{ items: QuestionReviewGroup[] }>(JSON.stringify(["questions", list.sort, filters]),
+    signal => api.get("/review/grading/groups", { ...filters, mode: "question", sort: list.sort }, signal), !questionId);
+  const query = useApiQuery<PagedResponse<GradeReviewItem>>(JSON.stringify(["question-answers", questionId, filters, list.cursor, list.pageSize]),
+    async signal => asPaged(await api.get("/review/grading", {
+      ...filters, questionId, pageSize: list.pageSize, cursor: list.cursor,
+    }, signal)), Boolean(questionId));
+  if (questionId) return <>
+    <GradeReview query={query} onQueueChanged={onQueueChanged} />
+    {(list.page > 1 || query.data?.nextCursor) && <ListPagination
+      page={list.page} pageSize={list.pageSize} itemCount={query.data?.items.length ?? 0} totalApproximate={query.data?.totalApproximate}
+      hasNext={list.canNavigateNext(query.data?.nextCursor)} canGoPrevious={list.canGoPrevious}
+      onNext={() => list.nextPage(query.data?.nextCursor)} onPrevious={list.previousPage} onPageSizeChange={list.setPageSize}
+    />}
+  </>;
+  return <Card className="review-overview">
+    <ReviewListTools list={list} kind="question" sorts={questionSorts} />
+    {groups.status === "loading" ? <LoadingState label="問題を読み込んでいます" />
+      : groups.status === "error" ? <ErrorState error={groups.error} onRetry={groups.reload} />
+      : groups.data?.items.length ? <ul className="review-overview-list">{groups.data.items.map(group => {
+        const next = new URLSearchParams(list.searchParams);
+        next.set("questionId", group.id);
+        return <li key={group.id}><Link to={`/review?${next}`}>
+          <div><small>{group.testTitle}</small><strong>{group.label}　{group.questionText}</strong></div>
+          <Badge tone="neutral">答案{group.count}件</Badge><Icon name="chevronRight" size={17} />
+        </Link></li>;
+      })}</ul> : <EmptyState icon="check" title="該当する問題はありません" description="" />}
+  </Card>;
+}
+
 function NameReview({
   query,
-  preferredSubmission,
+  submissionId,
   onQueueChanged,
 }: {
   query: ReturnType<typeof useApiQuery<PagedResponse<NameReviewItem>>>;
-  preferredSubmission?: string;
+  submissionId: string;
   onQueueChanged: () => void;
 }) {
-  const [selectedId, setSelectedId] = useState("");
   const [candidateId, setCandidateId] = useState("");
   const [rosterSearch, setRosterSearch] = useState("");
   const [working, setWorking] = useState(false);
@@ -194,18 +264,7 @@ function NameReview({
   }>();
   const searchRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    const items = query.data?.items || [];
-    if (!items.length) return;
-    const preferred = items.find(
-      (item) => item.submissionId === preferredSubmission,
-    );
-    if (!items.some((item) => item.id === selectedId)) {
-      setSelectedId(preferred?.id || items[0]?.id || "");
-    }
-  }, [preferredSubmission, query.data, selectedId]);
-
-  const selected = query.data?.items.find((item) => item.id === selectedId);
+  const selected = query.data?.items.find(item => item.submissionId === submissionId);
   useEffect(() => {
     setCandidateId(selected?.candidates[0]?.studentId || "");
     setRosterSearch("");
@@ -247,7 +306,7 @@ function NameReview({
     function handleKeyboard(event: KeyboardEvent) {
       const target = event.target as HTMLElement;
       if (
-        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+        target.closest("input, textarea, select, button, a") ||
         target.isContentEditable
       ) {
         return;
@@ -364,8 +423,7 @@ function NameReview({
       <Card>
         <EmptyState
           icon="check"
-          title="生徒名の確認待ちはありません"
-          description="自動割り当て基準を満たさなかった答案があると、ここに表示されます。"
+          title="生徒名の確認待ちはありません" description=""
         />
       </Card>
     );
@@ -373,30 +431,7 @@ function NameReview({
 
   return (
     <>
-      <div className="review-layout">
-      <aside className="review-queue-list" aria-label="確認待ち答案">
-        <div className="review-queue-list__header">
-          <strong>{query.data.items.length}件の確認待ち</strong>
-          <small>答案を選択</small>
-        </div>
-        {query.data.items.map((item, index) => (
-          <button
-            type="button"
-            className={classNames(item.id === selected.id && "is-selected")}
-            aria-pressed={item.id === selected.id}
-            key={item.id}
-            onClick={() => setSelectedId(item.id)}
-          >
-            <span>{index + 1}</span>
-            <div>
-              <strong>{item.transcription || "判読できない氏名"}</strong>
-              <small>{item.candidates.length}名の候補</small>
-            </div>
-            <Icon name="chevronRight" size={17} />
-          </button>
-        ))}
-      </aside>
-      <section className="name-review-workspace">
+      <Card className="name-review-workspace" aria-label="選んだ答案の氏名確認">
         {error ? (
           <InlineAlert tone="danger">
             <p>{error}</p>
@@ -534,8 +569,7 @@ function NameReview({
           <kbd>1</kbd>〜<kbd>5</kbd> 候補を選択　<kbd>↑</kbd>
           <kbd>↓</kbd> 移動　<kbd>Enter</kbd> 決定　<kbd>/</kbd> 検索
         </p>
-      </section>
-      </div>
+      </Card>
       <Modal
         open={Boolean(duplicateConflict)}
         onClose={() => !working && setDuplicateConflict(undefined)}
@@ -599,38 +633,32 @@ function NameReview({
 
 function GradeReview({
   query,
-  preferredSubmission,
   onQueueChanged,
 }: {
   query: ReturnType<typeof useApiQuery<PagedResponse<GradeReviewItem>>>;
-  preferredSubmission?: string;
   onQueueChanged: () => void;
 }) {
-  const [mode, setMode] = useState<ReviewMode>("question");
-  const [selectedId, setSelectedId] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedId = searchParams.get("answer");
+  function chooseAnswer(id: string) {
+    setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      next.set("answer", id);
+      return next;
+    }, { replace: true });
+  }
+  const detailRef = useRef<HTMLElement>(null);
   const [points, setPoints] = useState(0);
   const [transcription, setTranscription] = useState("");
-  const [reason, setReason] = useState("accepted_equivalent");
-  const [note, setNote] = useState("");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string>();
 
-  useEffect(() => {
-    const items = query.data?.items || [];
-    const preferred = items.find(
-      (item) => item.submissionId === preferredSubmission,
-    );
-    if (!items.some((item) => item.id === selectedId)) {
-      setSelectedId(preferred?.id || items[0]?.id || "");
-    }
-  }, [preferredSubmission, query.data, selectedId]);
-  const selected = query.data?.items.find((item) => item.id === selectedId);
+  const items = query.data?.items ?? [];
+  const selected = items.find(item => item.id === selectedId) ?? items[0];
   useEffect(() => {
     if (!selected) return;
     setPoints(selected.proposedPointsMilli / 1000);
     setTranscription(selected.transcription || "");
-    setReason("accepted_equivalent");
-    setNote("");
     setError(undefined);
   }, [selected]);
 
@@ -653,8 +681,6 @@ function GradeReview({
                 : "partial",
           transcriptionCorrection:
             transcription !== selected.transcription ? transcription : undefined,
-          reasonCode: reason,
-          note,
         },
         { idempotencyKey: newIdempotencyKey() },
       );
@@ -691,39 +717,14 @@ function GradeReview({
     );
   }
 
+  const reviewReason = gradingReasonText(selected.warning) ?? gradingReasonText(selected.reason);
   return (
     <>
-      <div className="review-mode-switch">
-        <span>確認方法</span>
-        <div>
-          <button
-            type="button"
-            className={mode === "question" ? "is-active" : ""}
-            aria-pressed={mode === "question"}
-            onClick={() => setMode("question")}
-          >
-            問題ごと
-          </button>
-          <button
-            type="button"
-            className={mode === "paper" ? "is-active" : ""}
-            aria-pressed={mode === "paper"}
-            onClick={() => setMode("paper")}
-          >
-            答案ごと
-          </button>
-        </div>
-        <small>
-          {mode === "question"
-            ? "同じ問題を続けて確認します"
-            : "1人分をまとめて確認します"}
-        </small>
-      </div>
       <div className="review-layout review-layout--grading">
-        <aside className="review-queue-list" aria-label="採点確認待ち">
+        <aside className="review-queue-list" aria-labelledby="question-review-answers">
           <div className="review-queue-list__header">
-            <strong>{query.data.items.length}件の確認待ち</strong>
-            <small>{mode === "question" ? "問題順" : "答案順"}</small>
+            <strong id="question-review-answers">この問題の答案</strong>
+            <small>{query.data.totalApproximate ?? items.length}件</small>
           </div>
           {query.data.items.map((item) => (
             <button
@@ -731,29 +732,26 @@ function GradeReview({
               className={item.id === selected.id ? "is-selected" : ""}
               aria-pressed={item.id === selected.id}
               key={item.id}
-              onClick={() => setSelectedId(item.id)}
+              onClick={() => { chooseAnswer(item.id); focusReviewDetail(detailRef); }}
             >
               <span>{item.questionLabel}</span>
               <div>
                 <strong>
-                  {mode === "question"
-                    ? item.transcription || "判読困難"
-                    : item.studentDisplayName || "未割り当て"}
+                  {item.studentDisplayName || "氏名未確認"}
                 </strong>
                 <small>
-                  {mode === "question"
-                    ? item.studentDisplayName || "匿名答案"
-                    : item.questionLabel}
+                  {item.transcription || "読み取り結果なし"}
                 </small>
               </div>
               <Icon name="chevronRight" size={17} />
             </button>
           ))}
         </aside>
-        <section className="grade-review-workspace">
+        <section className="grade-review-workspace" ref={detailRef} tabIndex={-1} aria-label="選んだ設問の採点">
           <header className="grade-context">
             <div>
               <Badge tone="neutral">{selected.questionLabel}</Badge>
+              <strong>{selected.studentDisplayName || "氏名未確認"}</strong>
               <h2>{selected.questionText}</h2>
               <p>
                 正解:{" "}
@@ -783,9 +781,9 @@ function GradeReview({
               <p>{error}</p>
             </InlineAlert>
           ) : null}
-          {selected.warning ? (
+          {reviewReason ? (
             <InlineAlert tone="warning" title="確認が必要な理由">
-              <p>{selected.warning}</p>
+              <p>{reviewReason}</p>
             </InlineAlert>
           ) : null}
           {selected.qualityWarnings?.map((warning) => (
@@ -818,7 +816,6 @@ function GradeReview({
                   earned={formatPoints(selected.proposedPointsMilli)}
                   possible={formatPoints(selected.maxPointsMilli)}
                 />}
-                {selected.reason ? <small>{selected.reason}</small> : null}
               </div>
               {selected.correctnessOnly ? <fieldset>
                 <legend>判定</legend>
@@ -866,35 +863,6 @@ function GradeReview({
                   </label>
                 </div>
               </fieldset>}
-              <Field label="変更理由" htmlFor="override-reason" required>
-                <select
-                  id="override-reason"
-                  value={reason}
-                  onChange={(event) => setReason(event.target.value)}
-                  required
-                >
-                  <option value="accepted_equivalent">別表記を正解と判断</option>
-                  <option value="transcription_corrected">読み取りを修正</option>
-                  {!selected.correctnessOnly && <option value="partial_credit">部分点</option>}
-                  <option value="rubric_corrected">採点基準を修正</option>
-                  <option value="scan_crop_issue">画像・読み取りの問題</option>
-                  <option value="teacher_judgment">先生の判断</option>
-                  <option value="other">その他</option>
-                </select>
-              </Field>
-              <Field
-                label="メモ"
-                htmlFor="override-note"
-                required={reason === "other"}
-              >
-                <textarea
-                  id="override-note"
-                  rows={2}
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                  required={reason === "other"}
-                />
-              </Field>
               <div className="provisional-total">
                 <span>この問題の確定点</span>
                 <strong>
@@ -907,8 +875,7 @@ function GradeReview({
                 disabled={
                   working ||
                   points < 0 ||
-                  points > selected.maxPointsMilli / 1000 ||
-                  (reason === "other" && !note.trim())
+                  points > selected.maxPointsMilli / 1000
                 }
               >
                 {working ? "保存しています…" : "この採点を確定して次へ"}
@@ -918,224 +885,5 @@ function GradeReview({
         </section>
       </div>
     </>
-  );
-}
-
-interface FinalizationCheck {
-  key: string;
-  label: string;
-  passed: boolean;
-  detail?: string;
-}
-
-interface SubmissionForFinalize extends SubmissionSummary {
-  testTitle?: string;
-  testDate?: string | null;
-  finalizationChecks?: FinalizationCheck[];
-}
-
-function FinalizeReview({
-  query,
-  preferredSubmission,
-  onQueueChanged,
-}: {
-  query: ReturnType<typeof useApiQuery<PagedResponse<SubmissionSummary>>>;
-  preferredSubmission?: string;
-  onQueueChanged: () => void;
-}) {
-  const [selectedId, setSelectedId] = useState("");
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    const items = query.data?.items || [];
-    if (!items.some((item) => item.id === selectedId)) {
-      const preferred = items.find((item) => item.id === preferredSubmission);
-      setSelectedId(preferred?.id || items[0]?.id || "");
-    }
-  }, [preferredSubmission, query.data, selectedId]);
-  const detail = useApiQuery<SubmissionForFinalize>(
-    `finalize-detail:${selectedId}`,
-    (signal) =>
-      api.get(
-        `/submissions/${encodeURIComponent(selectedId)}`,
-        undefined,
-        signal,
-      ),
-    Boolean(selectedId),
-  );
-
-  async function finalize() {
-    if (!selectedId) return;
-    setWorking(true);
-    setError(undefined);
-    try {
-      await api.post(
-        `/submissions/${encodeURIComponent(selectedId)}:finalize`,
-        { sourceRevision: detail.data?.revision },
-        { idempotencyKey: newIdempotencyKey() },
-      );
-      setConfirmOpen(false);
-      query.reload();
-      onQueueChanged();
-    } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "答案を確定できませんでした。",
-      );
-      setConfirmOpen(false);
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  if (query.status === "loading") {
-    return <LoadingState label="確定できる答案を読み込んでいます" />;
-  }
-  if (query.status === "error") {
-    return <ErrorState error={query.error} onRetry={query.reload} />;
-  }
-  if (!query.data?.items.length) {
-    return (
-      <Card>
-        <EmptyState
-          icon="check"
-          title="確定待ちの答案はありません"
-          description="生徒名と採点の確認が終わった答案が表示されます。"
-        />
-      </Card>
-    );
-  }
-
-  return (
-    <div className="finalize-grid">
-      <Card>
-        <div className="card__header">
-          <div>
-            <h2>確定できる答案</h2>
-            <p>必要な確認がすべて終わっています。</p>
-          </div>
-          <Badge tone="success">{query.data.items.length}件</Badge>
-        </div>
-        <div className="finalize-list">
-          {query.data.items.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              className={item.id === selectedId ? "is-selected" : ""}
-              aria-pressed={item.id === selectedId}
-              onClick={() => setSelectedId(item.id)}
-            >
-              <span className="student-initial" aria-hidden="true">
-                {Array.from(item.studentDisplayName || "未")[0]}
-              </span>
-              <span>
-                <strong>{item.studentDisplayName || "未割り当て"}</strong>
-                <small>{item.fileName || "答案"}</small>
-              </span>
-              <Score
-                compact
-                earned={formatPoints(item.totalEarnedPointsMilli)}
-                unit={item.correctnessOnly ? "問" : "点"}
-                possible={formatPoints(item.totalPossiblePointsMilli)}
-              />
-              <Icon name="chevronRight" />
-            </button>
-          ))}
-        </div>
-      </Card>
-      <Card className="finalize-check-card">
-        {detail.status === "loading" ? (
-          <LoadingState />
-        ) : detail.status === "error" ? (
-          <ErrorState error={detail.error} onRetry={detail.reload} compact />
-        ) : detail.data ? (
-          <>
-            {error ? (
-              <InlineAlert tone="danger">
-                <p>{error}</p>
-              </InlineAlert>
-            ) : null}
-            <div className="finalize-person">
-              <div>
-                <span>確定する答案</span>
-                <h2>{detail.data.studentDisplayName || "未割り当て"}</h2>
-                <p>
-                  {detail.data.testTitle || detail.data.fileName}・
-                  {formatDate(detail.data.testDate)}
-                </p>
-              </div>
-              <Score
-                earned={formatPoints(detail.data.totalEarnedPointsMilli)}
-                unit={detail.data.correctnessOnly ? "問" : "点"}
-                possible={formatPoints(detail.data.totalPossiblePointsMilli)}
-              />
-            </div>
-            <h3>確定前の確認</h3>
-            {detail.data.finalizationChecks?.length ? (
-              <ul className="finalize-checklist">
-                {detail.data.finalizationChecks.map((check) => (
-                  <li
-                    className={check.passed ? "is-passed" : "is-blocked"}
-                    key={check.key}
-                  >
-                    <span>
-                      <Icon
-                        name={check.passed ? "check" : "alert"}
-                        size={18}
-                      />
-                    </span>
-                    <div>
-                      <strong>{check.label}</strong>
-                      {check.detail ? <small>{check.detail}</small> : null}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <InlineAlert tone="success" title="確定できます">
-                <p>
-                  生徒割り当て、重複、必須確認、点数計算は確定時にサーバーで再検証されます。
-                </p>
-              </InlineAlert>
-            )}
-            <Button
-              size="large"
-              onClick={() => setConfirmOpen(true)}
-              disabled={detail.data.finalizationChecks?.some(
-                (check) => !check.passed,
-              )}
-            >
-              この答案を確定
-            </Button>
-          </>
-        ) : null}
-      </Card>
-      <Modal
-        open={confirmOpen}
-        onClose={() => !working && setConfirmOpen(false)}
-        title="答案を確定しますか？"
-        description="確定すると、成績の推移と採点結果一覧に反映されます。"
-        size="small"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setConfirmOpen(false)}
-              disabled={working}
-            >
-              戻る
-            </Button>
-            <Button onClick={() => void finalize()} disabled={working}>
-              {working ? "確定しています…" : "答案を確定"}
-            </Button>
-          </>
-        }
-      >
-        <p>
-          変更が必要になった場合は、理由を記録して答案を開き直すことができます。
-        </p>
-      </Modal>
-    </div>
   );
 }

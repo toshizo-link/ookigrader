@@ -95,7 +95,11 @@ describe("ResultDetailPage grading workspace navigation", () => {
       screen.getByRole("link", { name: "答案全体を見る" }),
     ).toHaveAttribute("href", "/submissions/submission%2F1/grading");
 
+    expect(screen.getByRole("button", { name: "結果PDF" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "答案の生徒を変更" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "採点を修正" })).not.toHaveAccessibleDescription("AIを使用します");
     fireEvent.click(screen.getByRole("button", { name: "採点を修正" }));
+    expect(screen.queryByLabelText("理由")).not.toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "開き直して採点へ" }),
     );
@@ -104,8 +108,6 @@ describe("ResultDetailPage grading workspace navigation", () => {
       expect(apiState.post).toHaveBeenCalledWith(
         "/submissions/submission%2F1:reopen",
         {
-          reasonCode: "teacher_judgment",
-          note: "",
           sourceRevision: 4,
         },
         { idempotencyKey: expect.any(String) },
@@ -114,9 +116,27 @@ describe("ResultDetailPage grading workspace navigation", () => {
     expect(await screen.findByText("答案別採点画面")).toBeVisible();
   });
 
+  it("shows the kanji requirement only where applicable and keeps technical revision labels out of the result", () => {
+    const base = { displayLabel: "問1", questionText: "県名", awardedPointsMilli: 1000, maxPointsMilli: 1000, pointIncrementMilli: 1000, outcome: "correct" };
+    result.questions = [
+      { ...base, id: "q1", kanjiRequired: true, overridden: true },
+      { ...base, id: "q2", kanjiRequired: false, kanjiRuleOutcome: "not_applicable" },
+    ];
+    try {
+      renderPage();
+      expect(screen.getAllByText("漢字必須")).toHaveLength(1);
+      expect(screen.queryByText("先生が訂正")).not.toBeInTheDocument();
+      expect(screen.queryByText(/採点基準 第.*版/)).not.toBeInTheDocument();
+      expect(screen.queryByText("漢字ルール適用")).not.toBeInTheDocument();
+    } finally {
+      result.questions = [];
+    }
+  });
+
   it("does not expose the teacher-only workspace to a read-only reviewer", () => {
     roleState.canCorrect = false;
     renderPage();
+    expect(screen.queryByRole("button", { name: "採点結果の操作" })).toBeNull();
 
     expect(
       screen.queryByRole("link", { name: "答案全体を見る" }),

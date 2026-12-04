@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "./ui";
 
 export interface ActiveFilter {
@@ -73,6 +73,19 @@ export function ListSortControls({
   );
 }
 
+export function FilterDisclosure({ children, count = 0, label = "絞り込み" }: {
+  children: ReactNode;
+  count?: number;
+  label?: string;
+}) {
+  return (
+    <details className="filter-disclosure">
+      <summary>{label}{count > 0 && <span className="filter-disclosure__count">{count}</span>}</summary>
+      {children}
+    </details>
+  );
+}
+
 export function ActiveFilterSummary({
   filters,
   onClear,
@@ -80,28 +93,13 @@ export function ActiveFilterSummary({
   filters: readonly ActiveFilter[];
   onClear: () => void;
 }) {
+  if (!filters.length) return null;
   return (
     <div className="active-filter-summary" aria-live="polite">
-      <div>
-        <strong>現在の絞り込み</strong>
-        {filters.length ? (
-          <ul aria-label="適用中の絞り込み">
-            {filters.map((filter) => (
-              <li key={filter.key}>
-                <span>{filter.label}</span>
-                {filter.value}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <span className="muted">追加の絞り込みはありません</span>
-        )}
-      </div>
-      {filters.length ? (
-        <Button type="button" variant="quiet" size="small" onClick={onClear}>
-          絞り込みをすべて解除
-        </Button>
-      ) : null}
+      <ul aria-label="適用中の絞り込み">
+        {filters.map(filter => <li key={filter.key}><span>{filter.label}</span>{filter.value}</li>)}
+      </ul>
+      <Button type="button" variant="quiet" size="small" onClick={onClear}>絞り込みをすべて解除</Button>
     </div>
   );
 }

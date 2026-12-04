@@ -367,4 +367,24 @@ public sealed class ResultPdfRendererTests
         Directory.CreateDirectory(output);
         File.WriteAllBytes(Path.Combine(output, filename), bytes);
     }
+
+    [Fact]
+    public void MatrixPdfRepeatsOnlyStudentNumbersTitlesAndDecisionsOnEveryPage()
+    {
+        var titles = Enumerable.Range(1, 7).Select(i => $"第{i}回テスト").ToArray();
+        var rows = Enumerable.Range(1, 30).Select(i => new PassFailMatrixPdfRow($"S{i:000}",
+            new Dictionary<int, bool?> { [0] = true, [1] = false, [2] = null, [6] = i % 2 == 0 })).ToArray();
+        var bytes = PassFailMatrixPdfRenderer.Render(titles, rows);
+        WriteDiagnosticPdf("school-pass-fail-matrix.pdf", bytes);
+        using var pdf = UglyToad.PdfPig.PdfDocument.Open(bytes);
+        Assert.True(pdf.NumberOfPages >= 4);
+        var pages = pdf.GetPages().Select(page => string.Concat(page.Letters.Select(letter => letter.Value))).ToArray();
+        Assert.All(pages, page => Assert.StartsWith("生徒番号", page, StringComparison.Ordinal));
+        Assert.Contains(pages, page => page.Contains("第1回テスト", StringComparison.Ordinal)
+            && page.Contains("S001合格不合格判定なし--", StringComparison.Ordinal));
+        Assert.Contains(pages, page => page.Contains("第6回テスト第7回テスト", StringComparison.Ordinal)
+            && page.Contains("S030-合格", StringComparison.Ordinal));
+        using var structure = PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Import);
+        Assert.All(structure.Pages.Cast<PdfSharp.Pdf.PdfPage>(), page => Assert.False(page.Elements.ContainsKey("/Annots")));
+    }
 }

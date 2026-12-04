@@ -27,13 +27,55 @@ using OokiGrader.Host.Middleware;
 using OokiGrader.Host.Services;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
+using PdfSharp.Pdf.IO;
+using SkiaSharp;
 
 namespace OokiGrader.IntegrationTests;
 
-public sealed class GradingWorkspaceEndpointsTests
+public sealed partial class GradingWorkspaceEndpointsTests
 {
-    private static readonly byte[] CompositePdfBytes = Encoding.ASCII.GetBytes(
-        "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n");
+    [Fact]
+    public async Task WorkspaceReportsTheLastFailedRegradeUntilAnotherAttemptStartsOrReplacesTheRun()
+    {
+        await using var application = await WorkspaceTestApplication.CreateAsync();
+        var graph = await application.SeedStepAsync();
+        var attempted = DateTimeOffset.UtcNow;
+        var key = UlidId.New(attempted);
+        await application.WithDatabaseAsync(async db =>
+        {
+            var run = await db.GradingRuns.FindAsync(graph.GradingRunId);
+            run!.CreatedAt = attempted.AddMinutes(-2);
+            db.BackgroundJobs.Add(new BackgroundJobEntity
+            {
+                Id = key, Type = "gemini_initial_grade", SchemaVersion = 1,
+                DeduplicationKey = $"submission:{graph.SubmissionId}:gemini-analyze:test:regrade:{key}",
+                PayloadJson = JsonSerializer.Serialize(new { regradeId = key }),
+                State = "blocked", ErrorCode = "ai_pricing_snapshot_missing", CreatedAt = attempted, UpdatedAt = attempted,
+            });
+            await db.SaveChangesAsync();
+        });
+        async Task<string?> ReadError()
+        {
+            using var response = await application.GetAsync($"/api/v1/submissions/{graph.SubmissionId}/grading-workspace");
+            response.EnsureSuccessStatusCode();
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            return body.GetProperty("submission").TryGetProperty("lastRegradeErrorCode", out var error) ? error.GetString() : null;
+        }
+        Assert.Equal("ai_pricing_snapshot_missing", await ReadError());
+        await application.WithDatabaseAsync(async db =>
+        {
+            (await db.Submissions.FindAsync(graph.SubmissionId))!.PendingRegradeId = UlidId.New();
+            await db.SaveChangesAsync();
+        });
+        Assert.Null(await ReadError());
+        await application.WithDatabaseAsync(async db =>
+        {
+            (await db.Submissions.FindAsync(graph.SubmissionId))!.PendingRegradeId = null;
+            (await db.GradingRuns.FindAsync(graph.GradingRunId))!.CreatedAt = attempted.AddMinutes(1);
+            await db.SaveChangesAsync();
+        });
+        Assert.Null(await ReadError());
+    }
 
     [Fact]
     public async Task WorkspaceReturnsCanonicalTwoPageStepAndRetainedMedia()
@@ -482,6 +524,52 @@ public sealed class GradingWorkspaceEndpointsTests
     }
 
     [Fact]
+    public async Task ImageOnlySubmissionHasAnOrderedAnswerPdfWhileAllOwnedPagesAreRetained()
+    {
+        await using var application = await WorkspaceTestApplication.CreateAsync();
+        var graph = await application.SeedStepAsync(imagesOnly: true);
+        var path = $"/api/v1/submissions/{graph.SubmissionId}/original-pdf";
+        var before = await application.ReadWorkspaceAsync(graph.SubmissionId);
+        Assert.Equal(path, before.Body.GetProperty("originalPdf").GetProperty("url").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, (await application.GetAsync(path, "scanOperator")).StatusCode);
+        using (var response = await application.GetAsync(path))
+        {
+            response.EnsureSuccessStatusCode();
+            Assert.Equal("application/pdf", response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("inline", response.Content.Headers.ContentDisposition?.DispositionType);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            using var stream = new MemoryStream(await response.Content.ReadAsByteArrayAsync());
+            using var pdf = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+            Assert.Equal(2, pdf.PageCount);
+            Assert.Equal(24d, pdf.Pages[0].Width.Point, 2);
+            Assert.Equal(48d, pdf.Pages[1].Width.Point, 2);
+            Assert.All(pdf.Pages.Cast<PdfSharp.Pdf.PdfPage>(), page => Assert.Equal(48d, page.Height.Point, 2));
+        }
+        await application.WithDatabaseAsync(async db =>
+        {
+            var last = await db.SubmissionPages.Include(p => p.NormalizedFileReference)
+                .SingleAsync(p => p.SubmissionId == graph.SubmissionId && p.PageNumber == 2);
+            last.NormalizedFileReference.OwnerId = UlidId.New();
+            await db.SaveChangesAsync();
+        });
+        Assert.Equal(HttpStatusCode.Gone, (await application.GetAsync(path)).StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await application.ReadWorkspaceAsync(graph.SubmissionId)).Body.GetProperty("originalPdf").ValueKind);
+        await application.WithDatabaseAsync(async db =>
+        {
+            var last = await db.SubmissionPages.Include(p => p.NormalizedFileReference)
+                .SingleAsync(p => p.SubmissionId == graph.SubmissionId && p.PageNumber == 2);
+            last.NormalizedFileReference.OwnerId = last.Id;
+            var submission = await db.Submissions.FindAsync(graph.SubmissionId);
+            submission!.ScanPayloadState = "scan_deleted";
+            submission.ScanDeletedAt = DateTimeOffset.UtcNow;
+            submission.ScanDeletionReason = "age";
+            await db.SaveChangesAsync();
+        });
+        Assert.Equal(HttpStatusCode.Gone, (await application.GetAsync(path)).StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await application.ReadWorkspaceAsync(graph.SubmissionId)).Body.GetProperty("originalPdf").ValueKind);
+    }
+
+    [Fact]
     public async Task WorkspaceAndMutationEnforceRoleArchiveFinalizeAndVoidGuards()
     {
         await using var application = await WorkspaceTestApplication.CreateAsync();
@@ -609,7 +697,7 @@ public sealed class GradingWorkspaceEndpointsTests
         public HttpClient Client { get; }
         public TestContentStore ContentStore { get; }
 
-        public static async Task<WorkspaceTestApplication> CreateAsync()
+        public static async Task<WorkspaceTestApplication> CreateAsync(bool routerGrading = false)
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
@@ -619,6 +707,8 @@ public sealed class GradingWorkspaceEndpointsTests
                 .ConfigureWebHost(webBuilder =>
                 {
                     webBuilder.UseTestServer();
+                    webBuilder.UseSetting("Features:Grading.Semantic", routerGrading.ToString());
+                    webBuilder.UseSetting("Features:Ai.OpenRouter", routerGrading.ToString());
                     webBuilder.ConfigureServices(services =>
                     {
                         services.AddRouting();
@@ -682,7 +772,7 @@ public sealed class GradingWorkspaceEndpointsTests
             return new WorkspaceTestApplication(host, connection, contentStore);
         }
 
-        public async Task<SeededWorkspaceGraph> SeedStepAsync()
+        public async Task<SeededWorkspaceGraph> SeedStepAsync(string studentNumber = "S-001", bool imagesOnly = false)
         {
             var now = DateTimeOffset.UtcNow;
             var staffId = TestAuthenticationHandler.StaffId;
@@ -700,13 +790,13 @@ public sealed class GradingWorkspaceEndpointsTests
             var firstEditedRevisionId = UlidId.New(now);
             var secondInitialRevisionId = UlidId.New(now);
             var originalLocator = ContentStore.Add(
-                CompositePdfBytes,
+                imagesOnly ? CreateTestImage(100, SKEncodedImageFormat.Png) : Encoding.ASCII.GetBytes($"%PDF-1.7\n% {studentNumber}\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"),
                 ContentStorageClass.ManagedScanOriginal,
-                "pdf");
+                imagesOnly ? "png" : "pdf");
             var originalObject = FileObject(
                 UlidId.New(now),
                 originalLocator,
-                "application/pdf",
+                imagesOnly ? "image/png" : "application/pdf",
                 now);
             var originalReference = FileReference(
                 UlidId.New(now),
@@ -719,7 +809,7 @@ public sealed class GradingWorkspaceEndpointsTests
                 .Select(pageNumber => CreatePageData(
                     submissionId,
                     pageNumber,
-                    now.AddTicks(pageNumber)))
+                    now.AddTicks(pageNumber), imagesOnly))
                 .ToArray();
             var firstQuestionRegion = Region(
                 UlidId.New(now), firstQuestionId, 1, "question", now);
@@ -809,8 +899,8 @@ public sealed class GradingWorkspaceEndpointsTests
                 db.Students.Add(new StudentEntity
                 {
                     Id = studentId,
-                    StudentNumber = "S-001",
-                    StudentNumberNormalized = "S-001",
+                    StudentNumber = studentNumber,
+                    StudentNumberNormalized = studentNumber,
                     FamilyName = "大木",
                     GivenName = "花子",
                     FamilyNameNormalized = "大木",
@@ -993,6 +1083,17 @@ public sealed class GradingWorkspaceEndpointsTests
             return await Client.SendAsync(request);
         }
 
+        public async Task<JsonElement> PostJsonAsync(string path, object body, string? idempotencyKey = null)
+        {
+            using var request = Request(HttpMethod.Post, path);
+            request.Headers.Add("Idempotency-Key", idempotencyKey ?? Guid.NewGuid().ToString());
+            request.Content = JsonContent.Create(body);
+            using var response = await Client.SendAsync(request);
+            Assert.True(response.IsSuccessStatusCode,
+                $"{path} returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+            return await response.Content.ReadFromJsonAsync<JsonElement>();
+        }
+
         public async Task<HttpResponseMessage> PostAsync(
             string path,
             object body,
@@ -1038,22 +1139,23 @@ public sealed class GradingWorkspaceEndpointsTests
         private PageData CreatePageData(
             string submissionId,
             int pageNumber,
-            DateTimeOffset now)
+            DateTimeOffset now, bool imagesOnly)
         {
-            var normalizedBytes = Encoding.ASCII.GetBytes(
+            var jpeg = imagesOnly && pageNumber == 2;
+            var normalizedBytes = imagesOnly ? CreateTestImage(100 * pageNumber, jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png) : Encoding.ASCII.GetBytes(
                 $"normalized-page-{pageNumber}-{Guid.NewGuid():N}");
             var thumbnailBytes = Encoding.ASCII.GetBytes(
                 $"thumbnail-page-{pageNumber}-{Guid.NewGuid():N}");
             var normalizedLocator = ContentStore.Add(
                 normalizedBytes,
                 ContentStorageClass.ManagedScanDerived,
-                "png");
+                jpeg ? "jpg" : "png");
             var thumbnailLocator = ContentStore.Add(
                 thumbnailBytes,
                 ContentStorageClass.ManagedScanDerived,
                 "png");
             var normalizedObject = FileObject(
-                UlidId.New(now), normalizedLocator, "image/png", now);
+                UlidId.New(now), normalizedLocator, jpeg ? "image/jpeg" : "image/png", now);
             var thumbnailObject = FileObject(
                 UlidId.New(now), thumbnailLocator, "image/png", now);
             var pageId = UlidId.New(now);
@@ -1079,8 +1181,8 @@ public sealed class GradingWorkspaceEndpointsTests
                     PageNumber = pageNumber,
                     NormalizedFileReferenceId = normalizedReference.Id,
                     ThumbnailFileReferenceId = thumbnailReference.Id,
-                    WidthPixels = 1_200,
-                    HeightPixels = 1_800,
+                    WidthPixels = imagesOnly ? 100 * pageNumber : 1_200,
+                    HeightPixels = imagesOnly ? 200 : 1_800,
                     RotationDegrees = 0,
                     SourceSha256 = new string('d', 64),
                     NormalizedSha256 = normalizedLocator.Sha256,
@@ -1100,6 +1202,15 @@ public sealed class GradingWorkspaceEndpointsTests
                 normalizedReference,
                 thumbnailObject,
                 thumbnailReference);
+        }
+
+        private static byte[] CreateTestImage(int width, SKEncodedImageFormat format)
+        {
+            using var bitmap = new SKBitmap(width, 200);
+            bitmap.Erase(SKColors.White);
+            using var image = SKImage.FromBitmap(bitmap);
+            using var encoded = image.Encode(format, 100);
+            return encoded.ToArray();
         }
 
         private static FileObjectEntity FileObject(

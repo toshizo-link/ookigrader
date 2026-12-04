@@ -84,6 +84,7 @@ export type SubmissionState =
 export interface ReviewCounts {
   needsNameReview: number;
   needsGradeReview: number;
+  pendingQuestionCount?: number;
   readyToFinalize: number;
   inProgress?: number;
   finalizedToday?: number;
@@ -157,6 +158,7 @@ export interface TemplateSeriesMetadata {
 }
 
 export interface TemplateSummary extends TemplateSeriesMetadata {
+  editableVersionId?: string | null;
   correctnessOnly?: boolean;
   id: string;
   title: string;
@@ -610,6 +612,9 @@ export interface NameReviewItem {
   submissionId: string;
   sourceRevision: number;
   transcription?: string;
+  transcribedStudentNumber?: string | null;
+  testTitle?: string;
+  originalFileName?: string | null;
   nameCropUrl?: string;
   studentNumberCropUrl?: string;
   candidates: NameCandidate[];
@@ -649,6 +654,7 @@ export interface SubmissionGradingWorkspace {
     fileName?: string | null;
     uploadedAt?: string | null;
     pageCount: number;
+    lastRegradeErrorCode?: string | null;
     scanPayloadState?: string | null;
     scanDeletedAt?: string | null;
     scanDeletionReason?: string | null;
@@ -778,6 +784,7 @@ export interface ResultQuestion {
   pointIncrementMilli: number;
   outcome: string;
   reason?: string;
+  kanjiRequired?: boolean;
   kanjiRuleOutcome?: string;
   cropAvailable?: boolean;
   cropUrl?: string;
@@ -859,6 +866,8 @@ export interface AdminHealth {
 }
 
 export interface AdminStorage {
+  scanRetentionCalendarMonths: number;
+  siteSettingsRevision: number;
   managedBytes: number;
   quotaBytes: number;
   warningBytes?: number;
@@ -871,6 +880,7 @@ export interface AdminStorage {
   templatesBytes?: number;
   reportsBytes?: number;
   logsBytes?: number;
+  databaseBytes?: number;
   temporaryBytes?: number;
   quarantineBytes?: number;
   oldestRetainedAt?: string | null;

@@ -321,7 +321,7 @@ public static class AiAdminEndpoints
                 StatusCodes.Status422UnprocessableEntity,
                 "AI_CONNECTION_PROVIDER_IMMUTABLE",
                 "接続の種類を変更できません",
-                "Gemini と OpenRouter は別々の接続として追加してください。");
+                "OpenRouterに切り替えるには、OpenRouterの接続にAPIキーを登録してください。");
         }
 
         if (!providerFeaturePolicy.IsEnabled(connection.Provider))
@@ -1600,15 +1600,16 @@ public static class AiAdminEndpoints
         DateOnly? from,
         DateOnly? to,
         OokiGraderDbContext db,
+        TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        var fromInstant = from?.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)
-            ?? DateTime.UtcNow.AddDays(-30);
-        var toInstant = (to?.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc))
-            ?? DateTime.UtcNow.AddDays(1);
+        var toDate = to ?? DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+        var fromDate = from ?? DateOnly.FromDayNumber(Math.Max(0, toDate.DayNumber - 29));
+        var fromInstant = fromDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var toInstant = toDate.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc);
         var query = db.AiUsage
             .AsNoTracking()
-            .Where(item => item.MeasuredAt >= fromInstant && item.MeasuredAt < toInstant);
+            .Where(item => item.MeasuredAt >= fromInstant && item.MeasuredAt <= toInstant);
         var totalUsdMicros = await query.SumAsync(
             item => (long?)item.EstimatedUsdMicros,
             cancellationToken) ?? 0;
@@ -1631,11 +1632,14 @@ public static class AiAdminEndpoints
                 estimatedJpyMicros = group.Sum(item => item.EstimatedJpyMicros),
                 totalTokens = group.Sum(item => item.TotalTokens ?? 0),
             })
+            .OrderBy(item => item.provider)
+            .ThenByDescending(item => item.requestCount)
+            .ThenBy(item => item.model)
             .ToArrayAsync(cancellationToken);
         return Results.Ok(new
         {
-            from = DateOnly.FromDateTime(fromInstant),
-            to = DateOnly.FromDateTime(toInstant.AddDays(-1)),
+            from = fromDate,
+            to = toDate,
             requestCount,
             estimatedUsdMicros = totalUsdMicros,
             estimatedJpyMicros = totalJpyMicros,
@@ -1646,6 +1650,7 @@ public static class AiAdminEndpoints
     private static async Task<IResult> GetMetricsAsync(
         HttpContext context,
         int? days,
+        string? provider,
         OokiGraderDbContext db,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
@@ -1668,6 +1673,8 @@ public static class AiAdminEndpoints
             .Where(request =>
                 request.CreatedAt >= from
                 && request.CreatedAt < to);
+        if (provider is not null)
+            requests = requests.Where(request => request.AiTaskProfile.AiConnection.Provider == provider);
 
         var requestSummaries = await requests
             .GroupBy(request => new
@@ -2463,11 +2470,15 @@ public static class AiAdminEndpoints
             .Where(profile => profile.Active && profile.TaskType == AiTaskTypes.InitialGrading)
             .Select(profile => profile.AiConnectionId)
             .SingleOrDefaultAsync(cancellationToken);
+        var openRouterEnabled = providerFeaturePolicy.IsEnabled(AiProviders.OpenRouter);
+        var directEnabled = providerFeaturePolicy.IsEnabled(AiProviders.GeminiDirect);
         var connection = await db.AiConnections
             .Where(connection => connection.State == "active"
                 && connection.LastCapabilityProbeState == "passed"
-                && (connection.Id == gradingConnectionId || connection.Provider == AiProviders.GeminiDirect))
+                && ((openRouterEnabled && connection.Provider == AiProviders.OpenRouter)
+                    || (directEnabled && connection.Provider == AiProviders.GeminiDirect)))
             .OrderByDescending(connection => connection.Id == gradingConnectionId)
+            .ThenByDescending(connection => connection.Provider == AiProviders.OpenRouter)
             .FirstOrDefaultAsync(cancellationToken);
         if (connection is null
             || !providerFeaturePolicy.IsEnabled(connection.Provider)
@@ -2484,7 +2495,7 @@ public static class AiAdminEndpoints
             connection.CreatedByStaffUserId,
             catalog,
             timeProvider.GetUtcNow(),
-            replaceOtherProviders: false,
+            replaceOtherProviders: !directEnabled && connection.Provider == AiProviders.OpenRouter,
             cancellationToken: cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return added;
@@ -2887,6 +2898,7 @@ public static class AiAdminEndpoints
     private static object ToBudgetResponse(AiBudgetPolicyEntity policy) => new
     {
         policy.Id,
+        defaults = DefaultBudgetLimits,
         policy.DailyWarningUsdMicros,
         policy.DailyHardUsdMicros,
         policy.MonthlyWarningUsdMicros,
@@ -2897,13 +2909,18 @@ public static class AiAdminEndpoints
         policy.Revision,
     };
 
+    private sealed record BudgetLimits(long DailyWarningUsdMicros, long DailyHardUsdMicros,
+        long MonthlyWarningUsdMicros, long MonthlyHardUsdMicros);
+    private static readonly BudgetLimits DefaultBudgetLimits = new(4_000_000L, 5_000_000L, 20_000_000L, 25_000_000L);
+
     private static object DefaultBudgetResponse() => new
     {
         id = "default",
-        dailyWarningUsdMicros = 0L,
-        dailyHardUsdMicros = 0L,
-        monthlyWarningUsdMicros = 0L,
-        monthlyHardUsdMicros = 0L,
+        defaults = DefaultBudgetLimits,
+        DefaultBudgetLimits.DailyWarningUsdMicros,
+        DefaultBudgetLimits.DailyHardUsdMicros,
+        DefaultBudgetLimits.MonthlyWarningUsdMicros,
+        DefaultBudgetLimits.MonthlyHardUsdMicros,
         usdToJpyMicros = 150_000_000L,
         active = false,
         revision = 0L,
@@ -2966,7 +2983,7 @@ public static class AiAdminEndpoints
             StatusCodes.Status409Conflict,
             "AI_PROVIDER_FEATURE_DISABLED",
             "AI プロバイダーが無効です",
-            "機能設定でこのプロバイダーを有効にしてから、もう一度実行してください。");
+            "管理画面のAI設定でOpenRouterの接続を確認してください。");
 
     private static Func<HttpContext, IResult>? ValidateConnectionRequest(
         SaveAiConnectionRequest request,
@@ -3004,10 +3021,8 @@ public static class AiAdminEndpoints
         var issuer = key?.StartsWith("sk-or-", StringComparison.Ordinal) == true ? AiProviders.OpenRouter
             : key?.StartsWith("AIza", StringComparison.Ordinal) == true || key?.StartsWith("AQ.", StringComparison.Ordinal) == true
                 ? AiProviders.GeminiDirect : null;
-        // Pre-OpenRouter clients could omit both provider and model when saving their Gemini key.
         provider = string.IsNullOrEmpty(request.Provider)
-            ? issuer ?? (request.ModelId?.Contains('/', StringComparison.Ordinal) == true
-                ? AiProviders.OpenRouter : AiProviders.GeminiDirect)
+            ? issuer ?? AiProviders.OpenRouter
             : AiProviderRuntime.NormalizeProvider(request.Provider);
         modelId = string.IsNullOrWhiteSpace(request.ModelId)
             && AiProviderCatalog.IsSupportedProvider(provider)

@@ -25,18 +25,13 @@ internal static class AdminEndpoints
             .RequireAuthorization("administrator");
 
         group.MapGet("/health", GetHealthAsync);
-        group.MapGet("/storage", (
-            OokiGraderDbContext database,
-            CancellationToken cancellationToken) =>
-            GetStorageAsync(database, dataRoot, cancellationToken));
+        MapSiteSettingsAndStorage(group, dataRoot);
         group.MapGet("/jobs", GetJobsAsync);
         group.MapPost("/jobs/{jobId}:retry", RetryJobAsync);
         group.MapPost("/jobs/{jobId}:cancel", CancelJobAsync);
         group.MapPost("/retention:run", EnqueueRetentionAsync);
         group.MapGet("/deletions", GetDeletionHistoryAsync);
         group.MapGet("/audit-events", GetAuditEventsAsync);
-        group.MapGet("/settings/site", GetSiteSettingsAsync);
-        group.MapPatch("/settings/site", PatchSiteSettingsAsync);
         group.MapPost("/maintenance:enter", (
             HttpContext context,
             OokiGraderDbContext database,
@@ -61,6 +56,14 @@ internal static class AdminEndpoints
                 cancellationToken));
 
         return endpoints;
+    }
+
+    internal static void MapSiteSettingsAndStorage(RouteGroupBuilder group, string dataRoot)
+    {
+        group.MapGet("/settings/site", GetSiteSettingsAsync);
+        group.MapPatch("/settings/site", PatchSiteSettingsAsync);
+        group.MapGet("/storage", (OokiGraderDbContext database, CancellationToken cancellationToken) =>
+            GetStorageAsync(database, dataRoot, cancellationToken));
     }
 
     private static async Task<IResult> GetHealthAsync(
@@ -164,21 +167,21 @@ internal static class AdminEndpoints
                     ? "degraded"
                     : "healthy";
         var aiDetail = !aiFeatureEnabled
-            ? "Gemini AI 機能はホスト設定で無効です。"
+            ? "ホストの設定でAI機能が無効になっています。"
             : activeAiProfile is null
             ? aiConfigured
                 ? "利用できる AI 機能設定がありません。"
-                : "AI 接続プロファイルはまだ構成されていません。"
+                : "AI接続が設定されていません。"
             : ambiguousAiRequests > 0
                 ? $"{ambiguousAiRequests} 件の AI 送信結果を手動確認してください。"
                 : budgetBlockedRequests > 0
                     ? $"{budgetBlockedRequests} 件が予算上限で停止しています。"
                     : !aiProbeFresh
-                        ? "AI 能力確認を再実行してください。"
+                        ? "AI設定で接続を再確認してください。"
                         : !aiProfileReady
                             ? "有効なプロファイルが現在の認証情報またはプロンプト版と一致しません。再評価してください。"
                         : aiState == "unavailable"
-                            ? "AI 接続または能力確認が利用できません。"
+                            ? "AI設定で接続状況を確認してください。"
                             : null;
         var geminiBatch = await ReadGeminiBatchHealthAsync(
             database,
@@ -244,19 +247,19 @@ internal static class AdminEndpoints
                     reserveHealthy ? "healthy" : "unavailable",
                     reserveHealthy
                         ? null
-                        : "緊急用の空き容量 5 GiB を下回っています。",
+                        : "ホストPCの空き容量が不足しています。",
                     checkedAt),
                 Component(
                     "backgroundWorkers",
-                    "バックグラウンド処理",
+                    "処理状況",
                     queueState,
                     failedJobs == 0
                         ? null
-                        : $"{failedJobs} 件の失敗または停止ジョブがあります。",
+                        : $"{failedJobs}件の処理が失敗または停止しています。「処理状況」で確認してください。",
                     checkedAt),
                 Component(
                     "aiProvider",
-                    "Gemini 接続",
+                    "AI接続",
                     aiState,
                     aiDetail,
                     checkedAt,
@@ -319,7 +322,7 @@ internal static class AdminEndpoints
             .Where(file => file.StorageClass == "ManagedScanDerived")
             .SumAsync(file => (long?)file.Bytes, cancellationToken) ?? 0;
         var templatesBytes = await availableObjects
-            .Where(file => file.StorageClass == "TemplateSource")
+            .Where(file => file.StorageClass == "TemplateSource" || file.StorageClass == "TemplateDerived")
             .SumAsync(file => (long?)file.Bytes, cancellationToken) ?? 0;
         var reportsBytes = await availableObjects
             .Where(file => file.StorageClass == "ResultReport")
@@ -347,6 +350,9 @@ internal static class AdminEndpoints
         return Results.Ok(new
         {
             managedBytes,
+            settings.ScanRetentionCalendarMonths,
+            siteSettingsRevision = settings.Revision,
+            databaseBytes = SqliteFileBytes(database),
             quotaBytes = settings.ManagedScanHardLimitBytes > 0
                 ? settings.ManagedScanHardLimitBytes
                 : DefaultHardLimitBytes,
@@ -526,15 +532,15 @@ internal static class AdminEndpoints
                 context,
                 StatusCodes.Status404NotFound,
                 "JOB_NOT_FOUND",
-                "ジョブが見つかりません",
-                "指定されたジョブは存在しません。");
+                "処理が見つかりません",
+                "処理履歴を更新してください。");
         }
 
         if (job.Type == AiAdjudicationJobWorker.JobType && destinationState == "queued")
         {
             return ApiHelpers.Problem(context, StatusCodes.Status409Conflict,
-                "AUTOMATIC_ADJUDICATION_RETIRED", "このジョブは再実行できません",
-                "採点結果の要確認の設問は、答案の確認画面で確認してください。");
+                "AUTOMATIC_ADJUDICATION_RETIRED", "この処理は再実行できません",
+                "「答案一覧・確認」で該当する設問を確認してください。");
         }
 
         if (!allowedSourceStates.Contains(job.State, StringComparer.Ordinal))
@@ -544,7 +550,7 @@ internal static class AdminEndpoints
                 StatusCodes.Status409Conflict,
                 "JOB_STATE_CONFLICT",
                 "現在の状態では操作できません",
-                $"状態が {job.State} のジョブにはこの操作を実行できません。");
+                "処理履歴を更新し、現在の状態を確認してください。");
         }
 
         if (job.Type == AiBatchJobWorker.CleanupJobType)
@@ -919,7 +925,18 @@ internal static class AdminEndpoints
             return RevisionMismatch();
         }
 
-        if (request.HaikuTemplatePassCount is int passCount)
+        if (request.ScanRetentionCalendarMonths is int months)
+        {
+            if (months != settings.ScanRetentionCalendarMonths && months is not (1 or 3 or 6 or 12))
+            {
+                return ApiHelpers.Problem(context, StatusCodes.Status400BadRequest, "INVALID_SCAN_RETENTION",
+                    "答案画像の保存期間を確認してください", "1、3、6、12か月から選んでください。");
+            }
+
+            settings.ScanRetentionCalendarMonths = months;
+        }
+
+        if ((request.TemplatePassCount ?? request.HaikuTemplatePassCount) is int passCount)
         {
             if (passCount is < 1 or > 3)
             {
@@ -1015,6 +1032,7 @@ internal static class AdminEndpoints
             managedScanWarningBytes = settings.ManagedScanWarningBytes,
             physicalFreeReserveBytes = settings.PhysicalFreeReserveBytes,
             scanRetentionCalendarMonths = settings.ScanRetentionCalendarMonths,
+            templatePassCount = settings.HaikuTemplatePassCount,
             haikuTemplatePassCount = settings.HaikuTemplatePassCount,
             maintenanceMode = settings.MaintenanceMode,
             revision = settings.Revision,
@@ -1140,12 +1158,12 @@ internal static class AdminEndpoints
                 ? "degraded"
                 : "healthy";
         var detail = unavailable
-            ? $"手動確認 {manualReviewBatches} 件、重複可能性 {possibleDuplicateBatches} 件、停止ジョブ {blockedJobs} 件。"
+            ? $"確認が必要な採点が{manualReviewBatches}件、重複の可能性がある採点が{possibleDuplicateBatches}件、停止中の処理が{blockedJobs}件あります。"
             : degraded
                 ? $"再照合 {reconciliationBatches} 件、遅延 {delayedBatches} 件、再試行 {retryWaitingJobs} 件、直近24時間の失敗 {recentFailedBatches + recentFailedJobs} 件。"
                 : activeBatches + queuedJobs + leasedJobs > 0
-                    ? $"処理中バッチ {activeBatches} 件、待機または実行中ジョブ {queuedJobs + leasedJobs} 件。"
-                    : "一括処理キューは正常です。";
+                    ? $"実行中のまとめ採点が{activeBatches}件、待機または実行中の処理が{queuedJobs + leasedJobs}件あります。"
+                    : "正常です。";
 
         return new GeminiBatchHealth(
             state,
@@ -1176,7 +1194,7 @@ internal static class AdminEndpoints
         new
         {
             name = "geminiBatch",
-            displayName = "Gemini 一括処理",
+            displayName = "まとめ採点",
             health.State,
             health.Detail,
             checkedAt,
@@ -1260,6 +1278,26 @@ internal static class AdminEndpoints
         }
     }
 
+    private static long SqliteFileBytes(OokiGraderDbContext database)
+    {
+        var path = database.Database.GetDbConnection().DataSource;
+        if (string.IsNullOrEmpty(path) || path == ":memory:") return 0;
+        long bytes = 0;
+        foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" })
+        {
+            try
+            {
+                var file = new FileInfo(path + suffix);
+                if (file.Exists) bytes += file.Length;
+            }
+            catch (IOException)
+            {
+                // SQLite can remove its journal while the usage is being read.
+            }
+        }
+        return bytes;
+    }
+
     private static long DirectoryBytes(string path)
     {
         if (!Directory.Exists(path))
@@ -1318,5 +1356,7 @@ internal static class AdminEndpoints
         string? SchoolName,
         string? TimeZone,
         long? Revision,
-        int? HaikuTemplatePassCount = null);
+        int? HaikuTemplatePassCount = null,
+        int? TemplatePassCount = null,
+        int? ScanRetentionCalendarMonths = null);
 }

@@ -452,6 +452,8 @@ internal static class TemplateExtractionResponseValidator
             "confidence",
             "warnings",
         };
+        var hasPrintedAllocation = element.TryGetProperty("printed_point_allocation", out _);
+        if (hasPrintedAllocation) expectedProperties.Add("printed_point_allocation");
         if (hasRequiresCompleteAnswer)
         {
             expectedProperties.Add("requires_complete_answer_suggestion");
@@ -580,15 +582,17 @@ internal static class TemplateExtractionResponseValidator
                 && uniqueVariants.Add(variant))
             .ToList();
 
-        var suggestedPoints = RequireInt64(
+        _ = RequireInt64(
             element,
             "suggested_points_milli",
             0,
             MaximumQuestionPointsMilli,
             "template_extract_points_invalid");
-        var resolvedPoints = correctnessOnly || suggestedPoints == 0
-            ? defaultPointsMilli
-            : suggestedPoints;
+        var printedAllocation = hasPrintedAllocation
+            ? ReadNullableString(element, "printed_point_allocation", 100, "template_extract_points_invalid")
+            : null;
+        var printedPoints = PrintedPointAllocation.ReadMilli(printedAllocation);
+        var resolvedPoints = correctnessOnly ? 1_000 : printedPoints ?? defaultPointsMilli;
         var allowNonKanji = RequireBoolean(
             element,
             "allow_non_kanji_suggestion",
@@ -619,9 +623,9 @@ internal static class TemplateExtractionResponseValidator
             50,
             1_000,
             "template_extract_warnings_invalid");
-        if (!correctnessOnly && suggestedPoints == 0)
+        if (!correctnessOnly && printedAllocation is not null && printedPoints is null)
         {
-            warnings.Add("配点が読み取れなかったため、既定配点を使用しました。");
+            warnings.Add("配点の表記を確認してください。ひとまず既定の配点を設定しました。");
         }
 
         var reviewIssues = new List<TemplateExtractionReviewIssue>();
@@ -787,7 +791,8 @@ internal static class TemplateExtractionResponseValidator
             majorQuestionLabel,
             middleQuestionLabel,
             minorQuestionLabel,
-            hierarchyPropertyCount == 3);
+            hierarchyPropertyCount == 3,
+            printedAllocation);
     }
 
     private static void ResolveUnambiguousMultiPlaceholderTargets(
@@ -1431,7 +1436,8 @@ internal sealed record ValidatedTemplateQuestion(
     string? MajorQuestionLabel = null,
     string? MiddleQuestionLabel = null,
     string? MinorQuestionLabel = null,
-    bool HasExplicitHierarchy = false);
+    bool HasExplicitHierarchy = false,
+    string? PrintedPointAllocation = null);
 
 internal sealed record ValidatedTemplatePage(
     string SourceId,

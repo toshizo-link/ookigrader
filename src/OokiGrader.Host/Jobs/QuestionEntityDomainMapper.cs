@@ -9,6 +9,12 @@ namespace OokiGrader.Host.Jobs;
 
 internal static class QuestionEntityDomainMapper
 {
+    public static bool RequiresKanji(QuestionEntity question) =>
+        !question.AllowNonKanji
+        && question.QuestionType is not ("numeric" or "multiple_choice" or "boolean")
+        && question.AcceptedAnswers.Any(answer => answer.VariantType == "canonical"
+            && KanjiDetector.ContainsKanji(answer.AnswerText));
+
     public static QuestionDefinition Map(
         QuestionEntity entity,
         TemplateVersionEntity version)

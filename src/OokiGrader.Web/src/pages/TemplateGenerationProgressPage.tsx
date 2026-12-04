@@ -1,3 +1,4 @@
+import { RegenerateBatchAction } from "../components/RegenerationActions";
 import { useEffect, useState } from "react";
 import { seriesRoundLabel } from "../components/TemplateSeriesFields";
 import { Icon } from "../components/Icon";
@@ -122,9 +123,9 @@ export function TemplateGenerationProgressPage() {
     <div className="page template-generation-page">
       <PageHeader
         title="ひな形の作成状況"
-        description={isActiveBatchStatus(batch.status)
-          ? "この画面を離れても処理は続きます。"
-          : undefined}
+        actions={(batch.status === "failed" || batch.status === "needsFinalCheck") && (
+          <RegenerateBatchAction batchId={batch.batchId} revision={batch.rowVersion} onQueued={batchQuery.reload} />
+        )}
         backAction={
           <Link className="back-link" to="/templates">
             <Icon name="arrowLeft" size={17} />
@@ -160,7 +161,7 @@ export function TemplateGenerationProgressPage() {
           action={
             <Button
               size="small"
-              leadingIcon="retry"
+              leadingIcon="spark"
               disabled={retrying}
               onClick={() => void retryFailedUnits()}
             >

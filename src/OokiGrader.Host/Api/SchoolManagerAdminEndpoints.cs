@@ -73,8 +73,15 @@ public static class SchoolManagerAdminEndpoints
                 error!);
         }
 
-        var settings = await db.SchoolManagerSettings
-            .SingleOrDefaultAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var settings = await db.SchoolManagerSettings.SingleOrDefaultAsync(cancellationToken);
+        if (request.SettingsRevision is { } revision && revision != (settings?.Revision ?? 0))
+            return ApiHelpers.Problem(context, StatusCodes.Status412PreconditionFailed, "REVISION_STALE",
+                "配信設定が更新されています", "最新の設定を開き直してください。");
+        if (settings?.PasswordSecretReference is not null && string.IsNullOrEmpty(request.Password)
+            && !string.Equals(settings.Username, request.Username.Trim(), StringComparison.Ordinal))
+            return ApiHelpers.Problem(context, StatusCodes.Status422UnprocessableEntity, "SCHOOL_MANAGER_CREDENTIAL_MISSING",
+                "パスワードが必要です", "ログインIDを変更する場合は、新しいIDのパスワードも入力してください。");
         if (request.Enabled
             && string.IsNullOrEmpty(request.Password)
             && settings?.PasswordSecretReference is null)
@@ -168,6 +175,7 @@ public static class SchoolManagerAdminEndpoints
         try
         {
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         catch
         {
@@ -271,22 +279,46 @@ public static class SchoolManagerAdminEndpoints
         }
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1309:Use ordinal string comparison",
+        Justification = "EF translates this comparison to SQLite using the ID column's binary collation.")]
     private static async Task<IResult> ListDeliveriesAsync(
         int? limit,
+        string? status,
+        string? before,
         OokiGraderDbContext db,
         CancellationToken cancellationToken)
     {
         var take = Math.Clamp(limit ?? 50, 1, 200);
-        var deliveries = await db.GuardianDeliveries
-            .AsNoTracking()
+        var query = db.GuardianDeliveries.AsNoTracking();
+        if (!string.IsNullOrEmpty(before))
+        {
+            var anchor = await query.Where(item => item.Id == before).Select(item => new { item.CreatedAt, item.Id })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (anchor is null) return Results.BadRequest();
+            query = query.Where(item => item.CreatedAt < anchor.CreatedAt
+                || (item.CreatedAt == anchor.CreatedAt && string.Compare(item.Id, anchor.Id) < 0));
+        }
+        query = status switch
+        {
+            null or "" => query,
+            "waiting" => query.Where(item => item.State == "pending" || item.State == "ready"),
+            "attention" => query.Where(item => item.State == "failed" || item.LastErrorCode == "school_manager_resolution_unconfirmed"),
+            _ => query.Where(item => item.State == status),
+        };
+        var deliveries = await query
             .OrderByDescending(item => item.CreatedAt)
             .ThenByDescending(item => item.Id)
-            .Take(take)
+            .Take(take + 1)
             .Select(item => new
             {
                 item.Id,
                 item.Kind,
                 item.StudentId,
+                studentName = item.Student.DisplayName,
+                studentNumber = item.Student.StudentNumber,
+                testTitle = item.ResultTitle ?? (item.Submission == null ? null
+                    : item.Submission.TestSession.TitleOverride ?? item.Submission.TestSession.TemplateTitleSnapshot
+                        ?? item.Submission.TestSession.TemplateVersion.TestTemplate.Title),
                 item.SubmissionId,
                 item.State,
                 item.NotBeforeAt,
@@ -301,7 +333,7 @@ public static class SchoolManagerAdminEndpoints
                 item.Revision,
             })
             .ToArrayAsync(cancellationToken);
-        return Results.Ok(new { items = deliveries });
+        return Results.Ok(new { items = deliveries.Take(take), nextCursor = deliveries.Length > take ? deliveries[take - 1].Id : null });
     }
 
     private static bool TryValidate(
@@ -360,5 +392,6 @@ public static class SchoolManagerAdminEndpoints
         string Username,
         string? Password,
         bool Enabled,
-        bool? DryRun);
+        bool? DryRun,
+        long? SettingsRevision = null);
 }

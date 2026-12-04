@@ -1,3 +1,7 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using OokiGrader.Host.Api;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -33,6 +37,52 @@ public sealed class TemplateExtractionJobWorkerTests
     [
         "独立比較では大阪という別案が出たため要確認。",
     ];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TeacherRegeneratesSavedSourceAndReplacesDraftOnlyWhenComplete(bool published)
+    {
+        await using var fixture = await ExtractionFixture.CreateAsync(openRouter: true);
+        var seed = await fixture.SeedAsync(sourceRole: "contains_model_answers");
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        string priorQuestion;
+        string targetVersion;
+        await using (var db = await fixture.CreateDbContextAsync())
+        {
+            var version = await db.TemplateVersions.Include(v => v.Questions).SingleAsync(v => v.Id == seed.VersionId);
+            var initialJob = await db.BackgroundJobs.FindAsync(seed.JobId);
+            Assert.True(version.Questions.Count > 0, $"initial generation: {initialJob!.State}/{initialJob.ErrorCode}");
+            priorQuestion = version.Questions.First().Id;
+            var staffId = await db.TemplateSources.Select(source => source.UploadedByStaffUserId).FirstAsync();
+            if (published)
+            {
+                version.State = "published";
+                version.PublishedAt = DateTimeOffset.UtcNow;
+                version.PublishedByStaffUserId = staffId;
+                version.ContentHash = new string('a',64);
+                await db.SaveChangesAsync();
+            }
+            var actor = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, staffId)]));
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Features:Ai.TemplateGeneration"] = "true", ["Features:Ai.OpenRouter"] = "true",
+            }).Build();
+            var result = await TemplatesEndpoints.GenerateTemplateDraft(seed.TemplateId, seed.VersionId, new DefaultHttpContext(),
+                actor, new() { ReplaceQuestions = true, Revision = version.Revision }, db, config, TimeProvider.System, default);
+            Assert.Equal(202, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+            targetVersion = await db.TemplateVersions.Where(v => v.State == "generating").Select(v => v.Id).SingleAsync();
+            Assert.True(await db.Questions.AnyAsync(q => q.Id == priorQuestion));
+            Assert.Equal(published, targetVersion != seed.VersionId);
+        }
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        await using var check = await fixture.CreateDbContextAsync();
+        Assert.Equal(2, fixture.Provider.Requests.Count);
+        Assert.Equal(published, await check.Questions.AnyAsync(q => q.Id == priorQuestion));
+        Assert.True(await check.Questions.AnyAsync(q => q.TemplateVersionId == targetVersion && q.Id != priorQuestion));
+        Assert.Equal("draft", (await check.TemplateVersions.FindAsync(targetVersion))!.State);
+        if (published) Assert.Equal("published", (await check.TemplateVersions.FindAsync(seed.VersionId))!.State);
+    }
 
     [Fact]
     public async Task ArchivedTemplateCancelsQueuedLegacyExtractionBeforeProviderDispatch()
@@ -1596,7 +1646,7 @@ public sealed class TemplateExtractionJobWorkerTests
             Func<AiProviderRequest, AiProviderResponse>? responseFactory = null,
             int preprocessingPageCount = 1,
             bool useRealPreprocessing = false,
-            int maximumMediaBytes = 12 * 1024 * 1024)
+            int maximumMediaBytes = 12 * 1024 * 1024, bool openRouter = false)
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
@@ -1613,7 +1663,7 @@ public sealed class TemplateExtractionJobWorkerTests
                         preprocessingPageCount);
             var provider = new FakeAiProvider(
                 boundary,
-                responseFactory ?? (request => CreateResponse(request)));
+                responseFactory ?? (request => CreateResponse(request)), openRouter);
             var secretStore = new ObservingSecretStore(boundary);
             var connectionId = UlidId.New();
             var secretReference = (await secretStore.WriteAsync(
@@ -1872,9 +1922,9 @@ public sealed class TemplateExtractionJobWorkerTests
             db.AiConnections.Add(new AiConnectionEntity
             {
                 Id = _connectionId,
-                Provider = AiProviders.GeminiDirect,
-                EndpointProfile = "googleGenerativeLanguage",
-                ModelId = TemplateExtractionJobWorker.ModelId,
+                Provider = Provider.Provider,
+                EndpointProfile = Provider.OpenRouter ? AiProviderCatalog.OpenRouterEndpointProfile : "googleGenerativeLanguage",
+                ModelId = Provider.OpenRouter ? "google/gemini-3.1-flash-lite" : TemplateExtractionJobWorker.ModelId,
                 SecretReference = _secretReference,
                 KeyFingerprint = "sha256:fixture",
                 CredentialRevision = 1,
@@ -1895,7 +1945,7 @@ public sealed class TemplateExtractionJobWorkerTests
                 TaskType = AiTaskTypes.TemplateExtraction,
                 AiConnectionId = _connectionId,
                 ConnectionRevision = 1,
-                ModelId = TemplateExtractionJobWorker.ModelId,
+                ModelId = Provider.OpenRouter ? "google/gemini-3.1-flash-lite" : TemplateExtractionJobWorker.ModelId,
                 ProcessingStrategy = "queued_standard",
                 PromptVersion = bundle.PromptVersion,
                 SchemaVersion = bundle.SchemaVersion,
@@ -1917,8 +1967,8 @@ public sealed class TemplateExtractionJobWorkerTests
             db.PricingSnapshots.Add(new PricingSnapshotEntity
             {
                 Id = UlidId.New(now),
-                Provider = AiProviders.GeminiDirect,
-                ModelId = TemplateExtractionJobWorker.ModelId,
+                Provider = Provider.Provider,
+                ModelId = Provider.OpenRouter ? "google/gemini-3.1-flash-lite" : TemplateExtractionJobWorker.ModelId,
                 InputUsdMicrosPerMillionTokens = 250_000,
                 OutputUsdMicrosPerMillionTokens = 1_500_000,
                 ThinkingUsdMicrosPerMillionTokens = 1_500_000,
@@ -2242,10 +2292,11 @@ public sealed class TemplateExtractionJobWorkerTests
 
     private sealed class FakeAiProvider(
         BoundaryProbe boundary,
-        Func<AiProviderRequest, AiProviderResponse> responseFactory)
+        Func<AiProviderRequest, AiProviderResponse> responseFactory, bool openRouter = false)
         : IAiProviderClient
     {
-        public string Provider => AiProviders.GeminiDirect;
+        public bool OpenRouter => openRouter;
+        public string Provider => OpenRouter ? AiProviders.OpenRouter : AiProviders.GeminiDirect;
         public List<AiProviderRequest> Requests { get; } = [];
         public List<ReadOnlyMemory<byte>> BorrowedQualityControlDetailViews
         {
@@ -2274,7 +2325,12 @@ public sealed class TemplateExtractionJobWorkerTests
                     Bytes = media.Bytes.ToArray(),
                 }).ToArray(),
             });
-            return Task.FromResult(responseFactory(request));
+            var response = responseFactory(request);
+            return Task.FromResult(openRouter ? response with
+            {
+                Provider = AiProviders.OpenRouter, RequestedModel = connection.ModelId, ActualModel = connection.ModelId,
+                RoutedProvider = "Google", FinishReason = "stop", Usage = response.Usage with { ProviderCostUsdMicros = 100 },
+            } : response);
         }
 
         public Task<AiCapabilityProbeResult> ProbeAsync(

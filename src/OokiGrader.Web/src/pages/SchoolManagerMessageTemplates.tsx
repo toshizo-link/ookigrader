@@ -139,9 +139,9 @@ function TemplateEditor({ initial, reload }: { initial: Templates; reload: () =>
         {success && <p role="status">配信文面を保存しました。</p>}
         <div className="guardian-message-actions">
           <Button type="submit" disabled={busy || !changed || Boolean(validation)}>{busy ? "保存中…" : "文面を保存"}</Button>
-          <Button type="button" variant="secondary" size="small" disabled={busy || draft[verdict] === saved.defaults[verdict]}
+          <Button type="button" variant="secondary" disabled={busy || draft[verdict] === saved.defaults[verdict]}
             onClick={() => edit(verdict, saved.defaults[verdict])}>{verdicts[verdict]}の本文を標準に戻す</Button>
-          <Button type="button" variant="secondary" size="small" disabled={busy || draft.title === saved.defaults.title}
+          <Button type="button" variant="secondary" disabled={busy || draft.title === saved.defaults.title}
             onClick={() => edit("title", saved.defaults.title)}>件名を標準に戻す</Button>
         </div>
       </form>

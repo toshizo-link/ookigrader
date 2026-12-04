@@ -27,43 +27,12 @@ interface NavItem {
 }
 
 const navigation: NavItem[] = [
-  { to: "/", label: "ダッシュボード", icon: "dashboard", end: true },
-  {
-    to: "/review",
-    label: "採点待ち・確認",
-    icon: "queue",
-    roles: ["administrator", "teacher"],
-  },
-  {
-    to: "/sessions",
-    label: "テスト実施",
-    icon: "sessions",
-    roles: ["administrator", "teacher", "scanOperator"],
-  },
-  {
-    to: "/templates",
-    label: "テストひな形",
-    icon: "templates",
-    roles: ["administrator", "teacher"],
-  },
-  {
-    to: "/students",
-    label: "生徒",
-    icon: "students",
-    roles: ["administrator", "teacher"],
-  },
-  {
-    to: "/reports",
-    label: "採点結果・PDF",
-    icon: "reports",
-    roles: ["administrator", "teacher", "readOnlyReviewer"],
-  },
-  {
-    to: "/admin",
-    label: "管理",
-    icon: "admin",
-    roles: ["administrator"],
-  },
+  { to: "/sessions", label: "答案受付", icon: "sessions", roles: ["administrator", "teacher", "scanOperator"] },
+  { to: "/review", label: "答案一覧・確認", icon: "queue", roles: ["administrator", "teacher"] },
+  { to: "/reports", label: "採点結果", icon: "reports", roles: ["administrator", "teacher", "readOnlyReviewer"] },
+  { to: "/templates", label: "テストひな形", icon: "templates", roles: ["administrator", "teacher"] },
+  { to: "/students", label: "生徒", icon: "students", roles: ["administrator", "teacher"] },
+  { to: "/admin", label: "設定", icon: "admin", roles: ["administrator"] },
 ];
 
 const roleLabels: Record<StaffRole, string> = {
@@ -77,6 +46,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, hasAnyRole, logout, reload } = useSession();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [compactNav, setCompactNav] = useState(() => window.matchMedia("(max-width: 900px)").matches);
   const [profileOpen, setProfileOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -87,6 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [extendingSession, setExtendingSession] = useState(false);
   const expiryHandled = useRef(false);
+  const navigationRef = useRef<HTMLDialogElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
   const online = useOnlineStatus();
   const canReview = hasAnyRole("administrator", "teacher");
@@ -101,6 +72,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     setMenuOpen(false);
     setProfileOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 900px)");
+    const resize = () => { setMenuOpen(false); setCompactNav(media.matches); };
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+
+  useEffect(() => {
+    const dialog = navigationRef.current;
+    if (menuOpen && !dialog?.open) dialog?.showModal();
+    if (!menuOpen && dialog?.open) dialog.close();
+  }, [menuOpen]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(Date.now()), 1_000);
@@ -208,69 +192,66 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   }
 
+  const navigationContent = (
+    <>
+      <div className="sidebar__brand">
+        <Link to="/" aria-label="Ooki Grader">
+          <div className="brand-mark" aria-hidden="true">
+            <span>大</span>
+          </div>
+          <div className="sidebar__brand-copy">
+            <strong>Ooki Grader</strong>
+          </div>
+        </Link>
+        {compactNav && <IconButton
+          className="sidebar__close"
+          label="メニューを閉じる"
+          icon="close"
+          onClick={() => setMenuOpen(false)}
+        />}
+      </div>
+
+      <nav className="sidebar__nav" onClick={event => { if ((event.target as Element).closest("a")) setMenuOpen(false); }}>
+        {visibleNavigation.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            className={({ isActive }) =>
+              classNames("nav-link", item.to === "/admin" && "nav-link--admin", isActive && "nav-link--active")
+            }
+          >
+            <Icon name={item.icon} size={21} />
+            <span>{item.label}</span>
+            {item.to === "/review" && reviewCount > 0 ? (
+              <span className="nav-link__count" aria-label={`${reviewCount}件`}>
+                {reviewCount > 99 ? "99+" : reviewCount}
+              </span>
+            ) : null}
+          </NavLink>
+        ))}
+      </nav>
+    </>
+  );
+
   return (
     <div className="app">
       <a className="skip-link" href="#main-content">
         本文へ移動
       </a>
-      <aside
-        className={classNames("sidebar", menuOpen && "sidebar--open")}
-        aria-label="メインメニュー"
-      >
-        <div className="sidebar__brand">
-          <Link to="/" aria-label="Ooki Grader ダッシュボード">
-            <div className="brand-mark" aria-hidden="true">
-              <span>大</span>
-            </div>
-            <div className="sidebar__brand-copy">
-              <strong>Ooki Grader</strong>
-            </div>
-          </Link>
-          <IconButton
-            className="sidebar__close"
-            label="メニューを閉じる"
-            icon="close"
-            onClick={() => setMenuOpen(false)}
-          />
-        </div>
-
-        <nav className="sidebar__nav">
-          <span className="sidebar__label">メニュー</span>
-          {visibleNavigation.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                classNames("nav-link", isActive && "nav-link--active")
-              }
-            >
-              <Icon name={item.icon} size={21} />
-              <span>{item.label}</span>
-              {item.to === "/review" && reviewCount > 0 ? (
-                <span className="nav-link__count" aria-label={`${reviewCount}件`}>
-                  {reviewCount > 99 ? "99+" : reviewCount}
-                </span>
-              ) : null}
-            </NavLink>
-          ))}
-        </nav>
-
-        <div className="sidebar__foot">
-          <div className="privacy-note">
-            <Icon name="lock" size={17} />
-            <span>データは学校内ホストで管理されています</span>
-          </div>
-          <small>Ooki Grader</small>
-        </div>
-      </aside>
-      {menuOpen ? (
-        <button
-          className="sidebar-backdrop"
-          aria-label="メニューを閉じる"
-          onClick={() => setMenuOpen(false)}
-        />
-      ) : null}
+      {compactNav ? <dialog ref={navigationRef} id="main-navigation" className="sidebar app-navigation"
+        aria-label="メインメニュー" onClose={() => setMenuOpen(false)}
+        onClick={event => {
+          if (event.target === event.currentTarget && event.clientX >= event.currentTarget.getBoundingClientRect().right) {
+            setMenuOpen(false);
+          }
+        }}>
+        {navigationContent}
+      </dialog> : (
+        <aside id="main-navigation" className="sidebar" aria-label="メインメニュー">
+          {navigationContent}
+        </aside>
+      )}
 
       <div className="app__body">
         <header className="topbar">
@@ -278,26 +259,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             <IconButton
               className="mobile-menu-button"
               label="メニューを開く"
+              aria-expanded={menuOpen}
+              aria-controls="main-navigation"
               icon="menu"
               onClick={() => setMenuOpen(true)}
             />
-            <div
-              className={classNames(
-                "connection-pill",
-                stream.state === "connected" && "connection-pill--ok",
-                !online && "connection-pill--warning",
-              )}
-              title={
-                stream.state === "connected"
-                  ? "ホストから状態更新を受信しています"
-                  : "状態更新への接続を確認しています"
-              }
-            >
-              <Icon name="connection" size={17} />
-              <span>
-                {stream.state === "connected" ? "ホスト接続中" : "接続確認中"}
-              </span>
-            </div>
+            <Link className="topbar__brand" to="/">Ooki Grader</Link>
+            {online && canReview && stream.state === "disconnected" && (
+              <span className="connection-pill connection-pill--warning" role="status">再接続中</span>
+            )}
           </div>
           <div className="topbar__right">
             {stream.storageWarning ? (

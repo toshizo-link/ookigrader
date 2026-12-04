@@ -37,6 +37,7 @@ describe("OrderedScanUploadBoard", () => {
     expect(within(screen.getByLabelText("答案 2")).getByText("combined - 3ページ.pdf")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "この順番でページを送信" }));
     const retry = await screen.findByRole("button", { name: "失敗した1ページを再送" });
+    expect(retry).not.toHaveAccessibleDescription("AIを使用します");
     await waitFor(() => expect(retry).toBeEnabled());
     expect(upload).toHaveBeenCalledTimes(4);
     for (const [file] of upload.mock.calls) {
@@ -86,7 +87,7 @@ describe("OrderedScanUploadBoard", () => {
 
     expect(screen.getByText("1答案 4ページ")).toBeVisible();
     expect(
-      screen.getByText("生徒ごとにページ順に並べてください"),
+      screen.getByText(/生徒ごとに1〜4ページの順でスキャンしてください/),
     ).toBeVisible();
     expect(await screen.findByText("見込み 2答案・完成 1答案")).toBeVisible();
     const first = screen.getByLabelText("答案 1");
@@ -201,9 +202,9 @@ describe("OrderedScanUploadBoard", () => {
       await screen.findByText("前回の取り込み状況"),
     ).toBeVisible();
     expect(screen.getByText(/「生徒ごとにまとめて採点へ」を押してください/)).toBeVisible();
-    fireEvent.click(
-      screen.getByRole("button", { name: "生徒ごとにまとめて採点へ" }),
-    );
+    const start = screen.getByRole("button", { name: "生徒ごとにまとめて採点へ" });
+    expect(start).toHaveAccessibleDescription("AIを使用します");
+    fireEvent.click(start);
 
     await waitFor(() => expect(finalize).toHaveBeenCalledWith("batch-1", 7));
   });

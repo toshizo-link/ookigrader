@@ -1,0 +1,17 @@
+.review-list-tools {
+  display: grid;
+  gap: 8px;
+  padding: 14px 18px 0;
+}
+
+.review-list-tools .filter-disclosure {
+  margin-inline: -18px;
+}
+
+.review-list-tools select {
+  max-width: 100%;
+}
+
+.grade-context > div > strong + h2 {
+  margin-top: 6px;
+}

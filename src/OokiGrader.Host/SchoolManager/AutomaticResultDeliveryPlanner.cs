@@ -92,6 +92,13 @@ public sealed class AutomaticResultDeliveryPlanner(
                     && file.Extension == "pdf"
                     && file.StorageClass
                         == ContentStorageClass.ManagedScanOriginal.ToString()))
+            // A corrected run for a recipient who may already have received this paper
+            // requires an explicit send. Preserve the original delivery and attachment.
+            .Where(source => !db.GradingRuns.Any(run => run.Id == source.Submission.CurrentGradingRunId
+                && run.Reason == "teacher_regrade") || !db.GuardianDeliveries.Any(delivery =>
+                    delivery.Kind == "result_pdf" && delivery.SubmissionId == source.Submission.Id
+                    && delivery.StudentId == source.Submission.AssignedStudentId
+                    && (delivery.State == "sent" || delivery.State == "sending" || delivery.LastErrorCode == "message_send_outcome_unknown")))
             .Select(source => new
             {
                 source.Submission.Id,

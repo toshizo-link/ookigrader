@@ -333,20 +333,7 @@ export function CrossSessionScanIntake({
 
   return (
     <Card className="cross-session-intake">
-      <div className="cross-session-intake__header">
-        <div>
-          <h2>受付中テストへ一括仕分け</h2>
-          <p>
-            複数ページの答案PDFもそのまま選べます。自動で1ページずつに分割し、受付中テストへ仕分けます。
-          </p>
-        </div>
-        <Badge tone="info">受付中のみ</Badge>
-      </div>
-      <InlineAlert tone="info" title="原稿の並び順を保ちます">
-        <p>
-          ファイル名順・PDF内のページ順で処理します。各生徒の1ページ目から最後のページまで続けてスキャンしてください。照合が曖昧なページは受付先を選んでください。
-        </p>
-      </InlineAlert>
+      <div className="cross-session-intake__header"><h2>答案PDFを取り込む</h2></div>
       {error ? (
         <InlineAlert tone="danger">
           <p>{error}</p>
@@ -373,9 +360,9 @@ export function CrossSessionScanIntake({
           disabled={working}
           onChange={handleInput}
         />
-        <Icon name="upload" size={28} />
-        <strong>全テストのスキャンPDFをここにドロップ</strong>
-        <span>複数ページPDF対応 / 1ファイル250 MB以下 / 合計1,000ページまで</span>
+        <Icon name="upload" size={25} />
+        <div><strong>答案PDFをここにドロップ</strong>
+          <small>受付中のテストに自動で振り分けます。複数ページのPDFも選べます。</small></div>
         <Button
           type="button"
           variant="secondary"
@@ -386,6 +373,10 @@ export function CrossSessionScanIntake({
         </Button>
       </div>
 
+      <details className="scan-order-help"><summary>スキャンの順番とファイルサイズ</summary>
+        <p>生徒ごとに1ページ目から順にスキャンしてください。複数ファイルはファイル名順に取り込みます。</p>
+        <p>1ファイル250 MBまで、合計1,000ページまでです。</p>
+      </details>
       {items.length ? (
         <div className="cross-session-intake__workspace">
           <div className="cross-session-intake__summary">
@@ -474,10 +465,11 @@ export function CrossSessionScanIntake({
             </Button>
             <Button
               type="button"
+              leadingIcon="spark"
               disabled={!canProcess}
               onClick={() => void processAll()}
             >
-              {working ? "1件ずつ処理しています…" : "仕分け結果で受付を開始"}
+              {working ? "1件ずつ処理しています…" : "この内容で答案を取り込む"}
             </Button>
           </div>
         </div>
@@ -555,7 +547,7 @@ function validateRoutingRuns(items: IntakeItem[], runs: RoutingRun[]) {
     );
   });
   return outOfOrder
-    ? "原稿ページの順番と一致しないPDFがあります。ファイル名順を確認してください。"
+    ? "問題用紙とページ順が異なる答案があります。ファイル名とページの並びを確認してください。"
     : undefined;
 }
 
@@ -568,7 +560,7 @@ async function waitForTerminalBatch(initial: OrderedScanBatchDetail) {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 1_000));
     current = await orderedScanApi.get(current.id);
   }
-  throw new Error("生徒ごとの答案を作成しています。「テスト実施」から対象のテストを開いて状況を確認してください。");
+  throw new Error("生徒ごとの答案を作成しています。「答案受付」から対象のテストを開いて状況を確認してください。");
 }
 
 function routingMessage(issueCode?: string | null) {
@@ -576,12 +568,12 @@ function routingMessage(issueCode?: string | null) {
     return "ページ数が設定された受付中テストがありません。";
   }
   if (issueCode === "ROUTING_TEMPLATE_REFERENCE_UNAVAILABLE") {
-    return "照合できるテスト原稿がありません。先生が受付先を選択してください。";
+    return "照合に使える問題用紙がありません。テストを選んでください。";
   }
   if (issueCode === "ROUTING_VISUAL_WEAK") {
-    return "原稿との一致が弱いため、先生が受付先を確認してください。";
+    return "どのテストの答案か判別できませんでした。テストを選んでください。";
   }
-  return "複数の原稿に一致するため、先生が受付先を選択してください。";
+  return "複数のテストが候補にあります。テストを選んでください。";
 }
 
 function errorMessage(reason: unknown, fallback: string) {

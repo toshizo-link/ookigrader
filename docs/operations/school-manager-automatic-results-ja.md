@@ -4,7 +4,7 @@
 
 自動配信するメッセージは、作成画面で「状況」を「解決済」に設定してから送信します。設定を確認できなかった場合は、PDFを添付する前に配信を中止します。
 
-実装は `AutomaticResultDeliveryPlanner`、`GuardianDeliveryProcessor`、`PlaywrightSchoolManagerClient` にあります。管理画面に専用の設定タブはなく、技術担当者が設定スクリプトを使用します。
+1.0.0では管理者で「設定」→「スクマネ配信」を開くと、配信先の生徒、テスト名、送信状況を確認できます。「配信設定」で宛先確認、自動送信、停止を切り替えます。[画面での設定手順](school-manager-setup-client-ja.md)
 
 ## 今回の実機確認状況（2026年9月19日）
 

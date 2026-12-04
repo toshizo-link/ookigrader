@@ -42,6 +42,7 @@ it("saves a material's processing format, subject and grade and allows editing d
   const defaults = { testType: "step", subject: "理科", gradeLabel: "5年生", answerStyle: null, correctnessOnly: true };
   expect(post).toHaveBeenCalledWith(catalogRoute, { name: record.name, defaults });
 
+  expect(screen.getByRole("button", { name: "「5年理科 上巻」を削除" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "「5年理科 上巻」を編集" }));
   expect(screen.getByLabelText("教科")).toHaveValue("理科");
   expect(screen.getByLabelText("学年")).toHaveValue("5年生");

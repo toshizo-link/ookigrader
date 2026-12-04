@@ -81,6 +81,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
     private readonly IAiSecretStore _secretStore;
     private readonly IUlidGenerator _ids;
     private readonly TimeProvider _timeProvider;
+    private readonly OpenRouterPricingCatalog? _pricingCatalog;
     private readonly TemplateGenerationUnitJobWorkerOptions _options;
     private readonly ILogger<TemplateGenerationUnitJobWorker> _logger;
     private readonly string _workerId = $"template-unit-{Guid.NewGuid():N}";
@@ -97,7 +98,8 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         IUlidGenerator ids,
         TimeProvider timeProvider,
         IOptions<TemplateGenerationUnitJobWorkerOptions> options,
-        ILogger<TemplateGenerationUnitJobWorker> logger)
+        ILogger<TemplateGenerationUnitJobWorker> logger,
+        OpenRouterPricingCatalog? pricingCatalog = null)
     {
         _dbContextFactory = dbContextFactory;
         _writeCoordinator = writeCoordinator;
@@ -109,6 +111,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         _secretStore = secretStore;
         _ids = ids;
         _timeProvider = timeProvider;
+        _pricingCatalog = pricingCatalog;
         _options = options.Value;
         _options.Validate();
         _logger = logger;
@@ -703,15 +706,9 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         string? slotRepairInstruction,
         CancellationToken cancellationToken)
     {
-        var preparation = await PrepareAiAttemptAsync(
-                claim,
-                media,
-                attemptNumber,
-                rotationsWereApplied,
-                retryOfRequestId,
-                slotRepairInstruction,
-                cancellationToken)
-            .ConfigureAwait(false);
+        var preparation = await BudgetPriceLookup.PrepareAsync(_pricingCatalog, _timeProvider,
+            lookup => PrepareAiAttemptAsync(claim, media, attemptNumber, rotationsWereApplied,
+                retryOfRequestId, slotRepairInstruction, lookup, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (preparation.ReusedValidatedResponseJson is not null)
         {
             using var document = JsonDocument.Parse(
@@ -849,6 +846,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         bool rotationsWereApplied,
         string? retryOfRequestId,
         string? slotRepairInstruction,
+        BudgetPriceLookup lookup,
         CancellationToken cancellationToken) =>
         _writeCoordinator.ExecuteAsync(async token =>
         {
@@ -952,7 +950,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             var dispatch = new UnitDispatch(requestId, requestKey, purpose,
                 attemptNumber, inputHash, retryOfRequestId, claim.MaxOutputTokens, instruction.UserInstruction,
                 ProviderMediaBytes(media));
-            var paid = await ReserveUnitDispatchAsync(db, job, unit, claim, dispatch, now, token)
+            var paid = await ReserveUnitDispatchAsync(db, job, unit, claim, dispatch, lookup, now, token)
                 .ConfigureAwait(false);
             await transaction.CommitAsync(token).ConfigureAwait(false);
             return new AttemptPreparation(requestId, requestKey, instruction, paid.Pricing, paid.UsdToJpyMicros, null);
@@ -1979,7 +1977,10 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
             "AIの安全機能により生成が停止しました。PDFの内容を確認してください。",
         "AI_STRUCTURED_OUTPUT_INVALID" =>
             "AIの生成結果の形式を確認できませんでした。失敗した項目だけ再試行してください。",
-        "COST_RESERVATION_FAILED" => "AI利用予算を確保できませんでした。",
+        "AI_PRICING_UNAVAILABLE" => "モデルの料金を取得できませんでした。OpenRouterの接続とモデルIDを確認して、再試行してください。",
+        "AI_DAILY_BUDGET_LIMIT" => "今回の処理に必要な金額を含めると、1日のAI利用上限を超えます。上限を見直すか、翌日以降に再試行してください。",
+        "AI_MONTHLY_BUDGET_LIMIT" => "今回の処理に必要な金額を含めると、月のAI利用上限を超えます。上限を見直すか、翌月以降に再試行してください。",
+        "COST_RESERVATION_FAILED" => "AI利用料の見積もりを保存できませんでした。設定のAI予算を確認してください。",
         _ => "テンプレートの抽出に失敗しました。",
     };
 
@@ -2048,6 +2049,7 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         var inputTokens = Math.Max(
             1,
             (Encoding.UTF8.GetByteCount(instruction) + mediaBytes + 3L) / 4L);
+        if (pricing.NativePdfContextTokens is > 0) inputTokens = Math.Min(inputTokens, pricing.NativePdfContextTokens.Value);
         return CalculateCost(
             inputTokens,
             maxOutputTokens,
@@ -2207,12 +2209,17 @@ public sealed partial class TemplateGenerationUnitJobWorker : BackgroundService
         BuiltTemplateExtractionInstruction? MatchMedia(BuiltTemplateExtractionInstruction instruction)
         {
             var withDetails = WithSlotRepairInstruction(WithBookSpreadDetails(instruction, media), slotRepairInstruction);
-            if (MatchesUnitInput(request, claim, media, withDetails)) return withDetails;
+            if (MatchesBundle(withDetails)) return withDetails;
             if (slotRepairInstruction is not null) return null;
             // Earlier jobs may have sent just the PDF before detail views were available.
-            return media.BookSpreadDetails.Count > 0 && MatchesUnitInput(request, claim, media, instruction)
+            return media.BookSpreadDetails.Count > 0 && MatchesBundle(instruction)
                 ? instruction : null;
         }
+
+        bool MatchesBundle(BuiltTemplateExtractionInstruction candidate) =>
+            MatchesUnitInput(request, claim, media, candidate)
+            || (ApprovedPromptBundleCatalog.IsLegacyTemplateExtractionContentHash(request.AiTaskProfile.PromptContentHash)
+                && MatchesUnitInput(request, claim, media, candidate, request.AiTaskProfile.PromptContentHash));
     }
 
     private static bool MatchesUnitInput(AiRequestEntity request, UnitClaim claim, DerivedPdfResult media,

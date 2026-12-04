@@ -7,6 +7,7 @@ import { Link } from "../router";
 import { Icon } from "../components/Icon";
 import {
   ActiveFilterSummary,
+  FilterDisclosure,
   facetSuggestions,
   FilterTextInput,
   ListPagination,
@@ -232,7 +233,6 @@ export function TemplatesPage() {
   return (
     <div className="page">
       <PageHeader
-        eyebrow="採点基準"
         title="テストひな形"
         actions={<>
           <Button variant="secondary" onClick={() => setManagingSeries(true)}>テストタイプを管理</Button>
@@ -272,12 +272,7 @@ export function TemplatesPage() {
             placeholder="テスト名・教材名・教科などで検索"
             label="テストひな形を検索"
           />
-          <ListSortControls
-            value={list.sort}
-            options={TEMPLATE_SORTS}
-            defaultValue="-updatedAt"
-            onChange={(value) => list.updateParam("sort", value)}
-          />
+
           {templates.data ? (
             <span className="result-count">
               約{templates.data.totalApproximate ?? templates.data.items.length}件
@@ -285,64 +280,72 @@ export function TemplatesPage() {
           ) : null}
         </div>
 
-        <div className="list-filter-panel" aria-label="テストひな形の絞り込み">
-          <label className="filter-field"><span>テストタイプ</span>
-            <select aria-label="テストタイプ" value={series} onChange={event => list.updateParam("testSeriesName", event.target.value)}>
-              <option value="">すべてのテストタイプ</option>
-              {[...new Set([...(seriesNames.data ?? []), ...(series ? [series] : [])])].map(name => <option key={name} value={name}>{name}</option>)}
-            </select>
-          </label>
-          <label className="filter-field">
-            <span>ひな形の状態</span>
-            <select
-              value={state}
-              onChange={(event) => list.updateParam("state", event.target.value)}
-            >
-              <option value="">通常（アーカイブ以外）</option>
-              <option value="active">利用中</option>
-              <option value="draft">下書き</option>
-              <option value="retired">利用終了</option>
-              <option value="archived">アーカイブ</option>
-            </select>
-          </label>
-          <FilterTextInput
-            label="教科"
-            value={subject}
-            suggestions={subjects}
-            onCommit={(value) => list.updateParam("subject", value)}
+        <FilterDisclosure count={activeFilters.length} label="絞り込み・並び替え">
+          <div className="list-filter-panel" aria-label="テストひな形の絞り込み">
+            <label className="filter-field"><span>テストタイプ</span>
+              <select aria-label="テストタイプ" value={series} onChange={event => list.updateParam("testSeriesName", event.target.value)}>
+                <option value="">すべてのテストタイプ</option>
+                {[...new Set([...(seriesNames.data ?? []), ...(series ? [series] : [])])].map(name => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+            <label className="filter-field">
+              <span>ひな形の状態</span>
+              <select
+                value={state}
+                onChange={(event) => list.updateParam("state", event.target.value)}
+              >
+                <option value="">通常（アーカイブ以外）</option>
+                <option value="active">利用中</option>
+                <option value="draft">下書き</option>
+                <option value="retired">利用終了</option>
+                <option value="archived">アーカイブ</option>
+              </select>
+            </label>
+            <FilterTextInput
+              label="教科"
+              value={subject}
+              suggestions={subjects}
+              onCommit={(value) => list.updateParam("subject", value)}
+            />
+            <FilterTextInput
+              label="テストの用途"
+              value={category}
+              suggestions={categories}
+              onCommit={(value) => list.updateParam("category", value)}
+            />
+            <FilterTextInput
+              label="コース"
+              value={course}
+              suggestions={courses}
+              onCommit={(value) => list.updateParam("course", value)}
+            />
+            <FilterTextInput
+              label="学年"
+              value={grade}
+              suggestions={grades}
+              onCommit={(value) => list.updateParam("grade", value)}
+            />
+            <label className="filter-field">
+              <span>問題用紙の形式</span>
+              <select
+                value={testType}
+                onChange={(event) => list.updateParam("testType", event.target.value)}
+              >
+                <option value="">すべての種別</option>
+                <option value="hop">HOP</option>
+                <option value="step">STEP</option>
+                <option value="classPlacement">クラス分け</option>
+                <option value="other">その他</option>
+              </select>
+            </label>
+          </div>
+          <ListSortControls
+            value={list.sort}
+            options={TEMPLATE_SORTS}
+            defaultValue="-updatedAt"
+            onChange={(value) => list.updateParam("sort", value)}
           />
-          <FilterTextInput
-            label="テストの用途"
-            value={category}
-            suggestions={categories}
-            onCommit={(value) => list.updateParam("category", value)}
-          />
-          <FilterTextInput
-            label="コース"
-            value={course}
-            suggestions={courses}
-            onCommit={(value) => list.updateParam("course", value)}
-          />
-          <FilterTextInput
-            label="学年"
-            value={grade}
-            suggestions={grades}
-            onCommit={(value) => list.updateParam("grade", value)}
-          />
-          <label className="filter-field">
-            <span>問題用紙の形式</span>
-            <select
-              value={testType}
-              onChange={(event) => list.updateParam("testType", event.target.value)}
-            >
-              <option value="">すべての種別</option>
-              <option value="hop">HOP</option>
-              <option value="step">STEP</option>
-              <option value="classPlacement">クラス分け</option>
-              <option value="other">その他</option>
-            </select>
-          </label>
-        </div>
+        </FilterDisclosure>
         <ActiveFilterSummary
           filters={activeFilters}
           onClear={() => list.clearFilters(TEMPLATE_FILTER_KEYS)}
@@ -478,7 +481,6 @@ function ResumableGenerationPanel({
         <span className="spinner" aria-hidden="true" />
         <div>
           <strong>作成中のひな形を確認しています</strong>
-          <small>画面を離れて続行している生成も、ここから開けます。</small>
         </div>
       </Card>
     );
@@ -495,18 +497,15 @@ function ResumableGenerationPanel({
           </Button>
         }
       >
-        <p>生成処理は止まりません。しばらくしてから一覧を更新してください。</p>
+        <p>しばらくしてから一覧を更新してください。</p>
       </InlineAlert>
     );
   }
 
   if (!batches.length) {
     return query.data?.browserRecoveryOnly ? (
-      <InlineAlert
-        tone="info"
-        title="このブラウザに記録された作成中のひな形はありません"
-      >
-        <p>生成処理は画面を離れても続きます。次回の作成から、この一覧に表示されます。</p>
+      <InlineAlert tone="info">
+        <p>このブラウザで開いた作成中のひな形はありません。</p>
       </InlineAlert>
     ) : null;
   }
@@ -518,10 +517,7 @@ function ResumableGenerationPanel({
           <span className="resumable-generation-panel__icon">
             <Icon name="spark" size={20} />
           </span>
-          <div>
-            <h2>作成中・確認待ちのひな形</h2>
-            <p>生成ページを閉じても処理は続きます。ここからいつでも戻れます。</p>
-          </div>
+          <h2>作成中・確認待ちのひな形</h2>
         </div>
         <Button size="small" variant="quiet" onClick={query.reload}>
           状況を更新
@@ -719,20 +715,18 @@ function TemplateCard({
         </div>
       </div>
       <div className="template-card__actions">
-        {template.lifecycleState !== "archived" && <Button variant="quiet" size="small" onClick={onEdit}>テスト情報を編集</Button>}
-        <Button
-          variant="quiet"
-          size="small"
-          onClick={onLifecycleAction}
-        >
+        {template.lifecycleState !== "archived" && template.editableVersionId && template.editableVersionId !== template.activeVersionId &&
+          <Link className="button button--secondary button--small" to={`/templates/${encodeURIComponent(template.id)}/versions/${encodeURIComponent(template.editableVersionId)}`}>編集中の版を開く</Link>}
+        {template.lifecycleState !== "archived" && <Button variant="secondary" size="small" onClick={onEdit}>テスト情報を編集</Button>}
+        <Button variant="quiet" size="small" onClick={onLifecycleAction}>
           {template.lifecycleState === "archived" ? "復元" : "アーカイブ"}
         </Button>
-        <Icon name="chevronRight" size={19} />
       </div>
       <Link
         className="template-card__open"
         to={editorUrl}
         aria-label={`「${template.title}」を開く`}
+        title={template.title}
       />
     </article>
   );

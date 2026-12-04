@@ -12,7 +12,8 @@ public sealed class ApprovedPromptBundleCatalog : IAiPromptBundleCatalog, IDispo
 
     public static bool IsLegacyTemplateExtractionContentHash(string hash) =>
         hash == LegacyTemplateExtractionContentHash
-        || hash == "c1b700e76daeb97d83055f7d9ee7b66d114ada65e08ebf916eb129a0683043f8";
+        || hash == "c1b700e76daeb97d83055f7d9ee7b66d114ada65e08ebf916eb129a0683043f8"
+        || hash == "cfa68ed463a0820d114574b4fd665081139abc213d591b6401e2192e6f748791";
 
     private const string CommonSystemInstruction =
         """
@@ -50,6 +51,18 @@ public sealed class ApprovedPromptBundleCatalog : IAiPromptBundleCatalog, IDispo
         設問 as the 中問 label. A 小問 can never bypass 中問. Respect the visible
         original structure across tables, diagrams, fill-ins, Q&A, choices, and
         unusual mixed layouts instead of imposing a preferred example layout.
+
+        For each scoring unit, copy the printed maximum for ONE correct answer
+        into printed_point_allocation, for example "各2点", "1.5点", or "3 marks".
+        A numeral alone is valid in a clearly labelled per-item points column.
+        An explicit per-item rule for a section applies to every item in its scope.
+        When no such allocation is printed, set printed_point_allocation=null and
+        suggested_points_milli=0. The host assigns the teacher's default (normally
+        one point). An absent marking scheme is normal and needs no warning.
+        Never distribute a paper total or section subtotal, round a division,
+        assume a 100-point test, or derive weights from question difficulty,
+        the number of blanks, a student's earned score, or numbers in the question.
+        For a correct/incorrect-only test, leave printed_point_allocation null.
 
         When the task instruction and source manifest show that no authoritative
         answer source exists, you may use your own subject-matter knowledge only
@@ -582,7 +595,11 @@ public sealed class ApprovedPromptBundleCatalog : IAiPromptBundleCatalog, IDispo
                           "items": { "type": "string" },
                           "description": "Other independently complete, equally correct model answers. Never fragments, answer components, notes, or rubric text."
                         },
-                        "suggested_points_milli": { "type": "integer" },
+                        "printed_point_allocation": {
+                          "type": ["string", "null"],
+                          "description": "Shortest verbatim per-item allocation from the paper or marking guide. Null if unspecified. Section totals and full-test totals are never individual allocations."
+                        },
+                        "suggested_points_milli": { "type": "integer", "description": "Printed per-item maximum in thousandths of a point, or zero when unspecified." },
                         "allow_non_kanji_suggestion": { "type": "boolean" },
                         "requires_complete_answer_suggestion": { "type": "boolean" },
                         "answer_order_insensitive_suggestion": { "type": "boolean" },
@@ -609,6 +626,7 @@ public sealed class ApprovedPromptBundleCatalog : IAiPromptBundleCatalog, IDispo
                         "answer_provenance",
                         "answer_source",
                         "accepted_variants",
+                        "printed_point_allocation",
                         "suggested_points_milli",
                         "allow_non_kanji_suggestion",
                         "requires_complete_answer_suggestion",

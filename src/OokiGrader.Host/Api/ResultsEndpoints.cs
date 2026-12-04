@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using OokiGrader.Application.Identifiers;
 using OokiGrader.Domain.Grading;
+using OokiGrader.Host.Jobs;
 using OokiGrader.Host.Middleware;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
@@ -91,6 +92,7 @@ public static partial class ResultsEndpoints
             return ArchivedSessionReadOnly(context);
         }
 
+        if (submission.PendingRegradeId is not null) return Regrading(context);
         if (submission.FinalizedAt is not null)
         {
             return ApiHelpers.Problem(
@@ -98,7 +100,7 @@ public static partial class ResultsEndpoints
                 StatusCodes.Status409Conflict,
                 "RESULT_FINALIZED",
                 "確定済みの結果は変更できません",
-                "理由を入力して結果を再度開いてから修正してください。");
+                "「採点を修正」から答案を開き直してください。");
         }
 
         var run = submission.GradingRuns.Single(
@@ -138,6 +140,7 @@ public static partial class ResultsEndpoints
         var effectiveTranscription = nextAnswerTextCorrection
             ?? result.TranscribedAnswer
             ?? string.Empty;
+        var reasonCode = request.ReasonCode ?? "teacher_correction";
         if (request.AwardedPointsMilli < 0
             || request.AwardedPointsMilli > result.MaximumPointsMilli
             || request.AwardedPointsMilli
@@ -152,7 +155,7 @@ public static partial class ResultsEndpoints
                 result.MaximumPointsMilli)
             || (request.Outcome == "blank"
                 && effectiveTranscription.Length > 0)
-            || !ValidReasonCode(request.ReasonCode)
+            || !ValidReasonCode(reasonCode)
             || request.TranscriptionCorrection?.Length > 4_000
             || request.Note?.Length > 2_000)
         {
@@ -161,7 +164,7 @@ public static partial class ResultsEndpoints
                 StatusCodes.Status422UnprocessableEntity,
                 "RESULT_OVERRIDE_INVALID",
                 "採点結果を修正できません",
-                "点数、判定、理由、またはメモを確認してください。");
+                "点数と判定が配点に合っているか、入力内容を確認してください。");
         }
 
         var exactQuestions = await LoadExactQuestionSetAsync(
@@ -188,7 +191,7 @@ public static partial class ResultsEndpoints
             AwardedPointsMilli = request.AwardedPointsMilli,
             Outcome = request.Outcome,
             AnswerTextCorrection = nextAnswerTextCorrection,
-            ReasonCode = request.ReasonCode,
+            ReasonCode = reasonCode,
             TeacherNote = TrimOrNull(request.Note),
             Source = "teacher_override",
             ActorStaffUserId = ApiHelpers.StaffId(principal),
@@ -221,7 +224,7 @@ public static partial class ResultsEndpoints
             context,
             "result.overridden",
             result.Id,
-            request.ReasonCode);
+            reasonCode);
         AddOutbox(
             db,
             now,
@@ -256,7 +259,7 @@ public static partial class ResultsEndpoints
         });
     }
 
-    private static async Task<IResult> FinalizeSubmission(
+    internal static async Task<IResult> FinalizeSubmission(
         string submissionId,
         HttpContext context,
         ClaimsPrincipal principal,
@@ -270,7 +273,7 @@ public static partial class ResultsEndpoints
             submissionId,
             tracking: true,
             cancellationToken);
-        if (submission is null)
+        if (submission is null || submission.VoidedAt is not null)
         {
             return Results.NotFound();
         }
@@ -289,6 +292,7 @@ public static partial class ResultsEndpoints
             return precondition;
         }
 
+        if (submission.PendingRegradeId is not null) return Regrading(context);
         if (submission.FinalizedAt is not null)
         {
             ApiHelpers.SetRevisionEtag(context.Response, submission.Revision);
@@ -448,7 +452,7 @@ public static partial class ResultsEndpoints
             submissionId,
             tracking: true,
             cancellationToken);
-        if (submission is null)
+        if (submission is null || submission.VoidedAt is not null)
         {
             return Results.NotFound();
         }
@@ -467,9 +471,11 @@ public static partial class ResultsEndpoints
             return precondition;
         }
 
+        if (submission.PendingRegradeId is not null) return Regrading(context);
+        var reasonCode = request.ReasonCode ?? "teacher_correction";
         if (submission.FinalizedAt is null
             || submission.CurrentGradingRunId is null
-            || !ValidReasonCode(request.ReasonCode)
+            || !ValidReasonCode(reasonCode)
             || request.Note?.Length > 2_000)
         {
             return ApiHelpers.Problem(
@@ -477,7 +483,7 @@ public static partial class ResultsEndpoints
                 StatusCodes.Status409Conflict,
                 "RESULT_REOPEN_INVALID",
                 "結果を再度開くことができません",
-                "確定状態と理由を確認してください。");
+                "最新の採点結果を開いて、もう一度お試しください。");
         }
 
         var run = submission.GradingRuns.Single(
@@ -502,7 +508,7 @@ public static partial class ResultsEndpoints
             context,
             "submission.reopened",
             submission.Id,
-            request.ReasonCode);
+            reasonCode);
         AddOutbox(
             db,
             now,
@@ -513,7 +519,7 @@ public static partial class ResultsEndpoints
             {
                 submissionId = submission.Id,
                 gradingRunId = run.Id,
-                reasonCode = request.ReasonCode,
+                reasonCode,
             });
         AddStatusOutbox(db, now, context, submission.Id, submission.State);
         await db.SaveChangesAsync(cancellationToken);
@@ -732,6 +738,7 @@ public static partial class ResultsEndpoints
                     transcription =
                         revision.AnswerTextCorrection ?? result.TranscribedAnswer,
                     reason = revision.ReasonCode,
+                    kanjiRequired = QuestionEntityDomainMapper.RequiresKanji(result.Question),
                     kanjiRuleOutcome = result.KanjiCheck,
                     cropAvailable = result.AnswerCropFileReferenceId is not null
                         && submission.ScanPayloadState == "scan_available",
@@ -795,7 +802,11 @@ public static partial class ResultsEndpoints
         IQueryable<SubmissionEntity> query = db.Submissions;
         if (!tracking)
         {
-            query = query.AsNoTracking();
+            query = query.AsNoTracking().AsSplitQuery()
+                .Include(submission => submission.GradingRuns)
+                    .ThenInclude(run => run.QuestionResults)
+                        .ThenInclude(result => result.Question)
+                            .ThenInclude(question => question.AcceptedAnswers);
         }
 
         return await query
@@ -1024,13 +1035,16 @@ public static partial class ResultsEndpoints
         long AwardedPointsMilli,
         string Outcome,
         string? TranscriptionCorrection,
-        string ReasonCode,
-        string? Note);
+        string? ReasonCode = null,
+        string? Note = null);
 
-    private sealed record FinalizeBody(long SourceRevision);
+    internal sealed record FinalizeBody(long SourceRevision);
+
+    private static IResult Regrading(HttpContext context) =>
+        ApiHelpers.Problem(context, 409, "REGRADE_PENDING", "この答案は再採点中です", "再採点が終わってから操作してください。");
 
     private sealed record ReopenBody(
         long SourceRevision,
-        string ReasonCode,
-        string? Note);
+        string? ReasonCode = null,
+        string? Note = null);
 }

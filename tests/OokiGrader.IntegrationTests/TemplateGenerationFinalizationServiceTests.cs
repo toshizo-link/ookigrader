@@ -24,6 +24,25 @@ public sealed class TemplateGenerationFinalizationServiceTests
         JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task OverwritingExtractedBatchQueuesEveryPageWithoutReusingPreviousAnswers()
+    {
+        await using var fixture = await FinalizationFixture.CreateAsync();
+        var seed = await fixture.SeedBatchAsync(TestType.Hop, 2);
+        var request = new RetryTemplateGenerationBatchCommand(seed.BatchId, seed.BatchRowVersion, fixture.StaffId,
+            false, "full-reread", "reread", ReplaceAll: true);
+        var result = await fixture.Service.RetryAsync(request, default);
+        Assert.Equal(0, result.CompletedUnitCount);
+        Assert.All(result.Units, u => Assert.Equal(TemplateGenerationUnitStatus.Queued, u.Status));
+        fixture.Db.ChangeTracker.Clear();
+        var jobs = await fixture.Db.BackgroundJobs.Where(job => job.State == "queued").ToListAsync();
+        Assert.Equal(2, jobs.Count);
+        Assert.All(jobs, job => Assert.DoesNotContain("previousFailedJobId", job.PayloadJson, StringComparison.Ordinal));
+        Assert.All(await fixture.Db.TemplateGenerationUnits.ToListAsync(), u => Assert.Null(u.ExtractionDraftJson));
+        Assert.Empty(await fixture.Db.TemplateGenerationDerivedSources.ToListAsync());
+        Assert.Equal(result.RowVersion, (await fixture.Service.RetryAsync(request, default)).RowVersion);
+    }
+
+    [Fact]
     public async Task ConfirmationAcceptsOutOfOrderPagesAndEquivalentAnswerVariants()
     {
         await using var fixture = await FinalizationFixture.CreateAsync();
@@ -431,9 +450,11 @@ public sealed class TemplateGenerationFinalizationServiceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SelectedScoringModeSurvivesConfirmation(bool correctnessOnly)
+    [InlineData(false, "各3点", 3000, 3000)]
+    [InlineData(true, "各3点", 3000, 1000)]
+    [InlineData(false, null, 1380, 1000)]
+    public async Task SelectedScoringModeSurvivesConfirmation(bool correctnessOnly,
+        string? printedAllocation, long suggestedPoints, long expectedPoints)
     {
         await using var fixture = await FinalizationFixture.CreateAsync();
         var seeded = await fixture.SeedBatchAsync(
@@ -444,8 +465,9 @@ public sealed class TemplateGenerationFinalizationServiceTests
                 var page = draft.Pages.Single();
                 return draft with
                 {
-                    TotalPointsMilli = 3_000,
-                    Pages = [page with { Questions = [page.Questions.Single() with { SuggestedPointsMilli = 3_000 }] }],
+                    TotalPointsMilli = suggestedPoints,
+                    Pages = [page with { Questions = [page.Questions.Single() with
+                        { SuggestedPointsMilli = suggestedPoints, PrintedPointAllocation = printedAllocation }] }],
                 };
             });
 
@@ -457,8 +479,8 @@ public sealed class TemplateGenerationFinalizationServiceTests
         var version = await fixture.Db.TemplateVersions.Include(v => v.Questions).SingleAsync();
         var question = Assert.Single(version.Questions);
         Assert.Equal(correctnessOnly, version.CorrectnessOnly);
-        Assert.Equal(correctnessOnly ? (long?)null : 3_000L, version.TargetTotalPointsMilli);
-        Assert.Equal(correctnessOnly ? 1_000 : 3_000, question.MaxPointsMilli);
+        Assert.Equal(correctnessOnly ? (long?)null : expectedPoints, version.TargetTotalPointsMilli);
+        Assert.Equal(expectedPoints, question.MaxPointsMilli);
         Assert.Equal(1_000, question.PointIncrementMilli);
         Assert.Equal(correctnessOnly, question.RequiresCompleteAnswer);
     }

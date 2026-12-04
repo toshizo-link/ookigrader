@@ -1,12 +1,10 @@
-import type { ReactNode } from "react";
-import { BrowserRouter, Link, Route, Routes } from "./router";
+import { useEffect, type ReactNode } from "react";
+import { BrowserRouter, Link, Route, Routes, useNavigate } from "./router";
 import { SessionBoundary } from "./auth/SessionBoundary";
 import { SessionProvider, useSession } from "./auth/SessionContext";
 import { AppShell } from "./components/AppShell";
-import { Icon } from "./components/Icon";
 import { Card, EmptyState } from "./components/ui";
 import { AdminPage } from "./pages/AdminPage";
-import { DashboardPage } from "./pages/DashboardPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ResultDetailPage } from "./pages/ResultDetailPage";
 import { ReviewPage } from "./pages/ReviewPage";
@@ -40,7 +38,7 @@ export function App() {
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<DashboardPage />} />
+      <Route path="/" element={<StartPage />} />
       <Route
         path="/review"
         element={
@@ -162,6 +160,25 @@ export function AppRoutes() {
   );
 }
 
+function useStartPage() {
+  const { hasAnyRole } = useSession();
+  return hasAnyRole("administrator", "teacher", "scanOperator")
+    ? { href: "/sessions", label: "答案受付へ" }
+    : { href: "/reports", label: "採点結果へ" };
+}
+
+function StartPage() {
+  const { href } = useStartPage();
+  const navigate = useNavigate();
+  useEffect(() => { navigate(href, { replace: true }); }, [href, navigate]);
+  return null;
+}
+
+function StartLink() {
+  const { href, label } = useStartPage();
+  return <Link className="button button--primary button--medium" to={href}>{label}</Link>;
+}
+
 function RoleGuard({
   roles,
   children,
@@ -179,9 +196,7 @@ function RoleGuard({
           title="この画面を表示する権限がありません"
           description="必要な操作がある場合は、学校のシステム管理者に確認してください。"
           action={
-            <Link className="button button--primary button--medium" to="/">
-              <span>ダッシュボードへ戻る</span>
-            </Link>
+            <StartLink />
           }
         />
       </Card>
@@ -198,10 +213,7 @@ function NotFoundPage() {
           title="ページが見つかりません"
           description="リンクが古いか、表示できないページの可能性があります。"
           action={
-            <Link className="button button--primary button--medium" to="/">
-              <Icon name="arrowLeft" size={17} />
-              <span>ダッシュボードへ戻る</span>
-            </Link>
+            <StartLink />
           }
         />
       </Card>

@@ -155,6 +155,7 @@ describe("SessionsPage list controls", () => {
 
     expect(screen.getByLabelText("実施状態")).toHaveValue("closed");
     expect(screen.getByLabelText("ひな形")).toHaveValue("template-1");
+    fireEvent.click(screen.getByText("絞り込み", { exact: true }));
     expect(screen.getByLabelText("クラス")).toHaveValue("A組");
     expect(screen.getByLabelText("コース")).toHaveValue("本科");
     expect(screen.getByLabelText("開始日")).toHaveValue("2026-08-01");
@@ -186,8 +187,8 @@ describe("SessionsPage list controls", () => {
     expect(within(dialog).getByText("本科")).toBeVisible();
     expect(within(dialog).queryByLabelText("実施名")).not.toBeInTheDocument();
     expect(within(dialog).queryByLabelText("コース")).not.toBeInTheDocument();
-    expect(within(dialog).getByLabelText("初回採点の方法")).toHaveValue("standard");
-    expect(within(dialog).getByRole("option", { name: /Gemini Batch/ })).toBeDisabled();
+    expect(within(dialog).queryByLabelText("初回採点の方法")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("option", { name: /Gemini Batch/ })).not.toBeInTheDocument();
 
     fireEvent.change(within(dialog).getByLabelText(/^実施日/), {
       target: { value: testDate },
@@ -231,7 +232,7 @@ describe("SessionsPage list controls", () => {
     expect(dialog).not.toBeInTheDocument();
   });
 
-  it("reuses the same Batch selection and idempotency key after an ambiguous network failure", async () => {
+  it("reuses standard grading and the same idempotency key after an ambiguous network failure", async () => {
     queryState.batchReady = true;
     apiState.post
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
@@ -254,8 +255,7 @@ describe("SessionsPage list controls", () => {
     fireEvent.change(within(dialog).getByLabelText(/^実施日/), {
       target: { value: "2026-08-12" },
     });
-    expect(within(dialog).getByLabelText("初回採点の方法")).toHaveValue("batch");
-    expect(within(dialog).getByText(/要確認の設問は、採点後に先生が確認できます/)).toBeVisible();
+    expect(within(dialog).queryByLabelText("初回採点の方法")).not.toBeInTheDocument();
     fireEvent.click(
       within(dialog).getByRole("button", { name: "答案受付を開始" }),
     );
@@ -276,7 +276,7 @@ describe("SessionsPage list controls", () => {
     })?.idempotencyKey;
     expect(firstKey).toBeTruthy();
     expect(secondKey).toBe(firstKey);
-    expect(apiState.post.mock.calls[0]?.[1]).toMatchObject({ gradingMode: "batch" });
+    expect(apiState.post.mock.calls[0]?.[1]).toMatchObject({ gradingMode: "standard" });
     expect(apiState.post.mock.calls[1]?.[1]).toEqual(apiState.post.mock.calls[0]?.[1]);
     expect(window.location.pathname).toBe("/sessions/session-after-retry");
   });

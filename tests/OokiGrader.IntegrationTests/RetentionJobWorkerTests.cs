@@ -1,14 +1,24 @@
 using System.Text;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using OokiGrader.Application.Abstractions;
 using OokiGrader.Application.Identifiers;
 using OokiGrader.Domain.Grading;
 using OokiGrader.Domain.Templates;
+using OokiGrader.Host.Api;
 using OokiGrader.Host.Jobs;
 using OokiGrader.Host.Uploads;
 using OokiGrader.Infrastructure.Persistence;
+using OokiGrader.Infrastructure.Auditing;
 using OokiGrader.Infrastructure.Persistence.Entities;
 using OokiGrader.Infrastructure.Storage;
 
@@ -16,6 +26,68 @@ namespace OokiGrader.IntegrationTests;
 
 public sealed class RetentionJobWorkerTests
 {
+    [Fact]
+    public async Task StorageSettingsPreserveExistingPeriodAndCleanupFollowsTheSavedChoice()
+    {
+        await using var fixture = await RetentionFixture.CreateAsync();
+        var seeded = await fixture.SeedSubmissionAsync(fixture.UtcNow.AddMonths(-4), includeGrade: true);
+        var clock = new FixedClock(fixture.UtcNow);
+        using var coordinator = new SemaphoreWriteCoordinator();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddScoped(_ => fixture.Factory.CreateDbContext());
+        builder.Services.AddSingleton<IAuditSink>(new EfAuditSink(fixture.Factory, coordinator, clock));
+        await using var app = builder.Build();
+        var staffId = UlidId.New(fixture.UtcNow);
+        app.Use((context, next) =>
+        {
+            context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, staffId)], "test"));
+            return next(context);
+        });
+        AdminEndpoints.MapSiteSettingsAndStorage(app.MapGroup("/api/v1/admin"), fixture.RootPath);
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        const string storageUrl = "/api/v1/admin/storage";
+        const string settingsUrl = "/api/v1/admin/settings/site";
+        var initial = await client.GetFromJsonAsync<JsonElement>(storageUrl);
+        Assert.Equal(3, initial.GetProperty("scanRetentionCalendarMonths").GetInt32());
+        Assert.Equal(seeded.Locator.Bytes, initial.GetProperty("managedBytes").GetInt64());
+        Assert.True(initial.GetProperty("databaseBytes").GetInt64() > 0);
+
+        await using (var db = fixture.Factory.CreateDbContext())
+        {
+            var settings = await db.SiteSettings.SingleAsync();
+            settings.ScanRetentionCalendarMonths = 5;
+            await db.SaveChangesAsync();
+            await new OokiDatabaseInitializer(db, clock).InitializeAsync(new(fixture.RootPath));
+        }
+        var existing = await client.GetFromJsonAsync<JsonElement>(storageUrl);
+        Assert.Equal(5, existing.GetProperty("scanRetentionCalendarMonths").GetInt32());
+        var revision = existing.GetProperty("siteSettingsRevision").GetInt64();
+
+        async Task<HttpResponseMessage> SetMonths(int months, long expectedRevision) =>
+            await client.PatchAsJsonAsync(settingsUrl, new { scanRetentionCalendarMonths = months, revision = expectedRevision });
+        using var invalid = await SetMonths(0, revision);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var longer = await SetMonths(6, revision);
+        longer.EnsureSuccessStatusCode();
+        using var stale = await SetMonths(1, revision);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        await fixture.CreateWorker().ProcessNextAsync();
+        Assert.True(await fixture.ContentStore.ExistsAsync(seeded.Locator));
+
+        var refreshed = await client.GetFromJsonAsync<JsonElement>(settingsUrl);
+        Assert.Equal(6, refreshed.GetProperty("scanRetentionCalendarMonths").GetInt32());
+        using var shorter = await SetMonths(3, refreshed.GetProperty("revision").GetInt64());
+        shorter.EnsureSuccessStatusCode();
+        Assert.True(await fixture.ContentStore.ExistsAsync(seeded.Locator));
+        await fixture.EnqueueJobAsync(RetentionJobWorker.JobType, priority: 100);
+        await fixture.CreateWorker().ProcessNextAsync();
+        Assert.False(await fixture.ContentStore.ExistsAsync(seeded.Locator));
+        await using var resultDb = fixture.Factory.CreateDbContext();
+        Assert.Equal(3_500L, (await resultDb.GradingRuns.SingleAsync()).EarnedPointsMilli);
+    }
+
     [Fact]
     public async Task DailyScheduleEnqueuesOneRetentionJobPerSiteDate()
     {

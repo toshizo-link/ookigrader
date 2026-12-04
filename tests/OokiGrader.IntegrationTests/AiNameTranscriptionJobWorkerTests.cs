@@ -495,8 +495,7 @@ public sealed class AiNameTranscriptionJobWorkerTests
                         .AddInMemoryCollection(new Dictionary<string, string?>
                         {
                             ["Features:Grading.Semantic"] = "true",
-                            ["Features:Ai.GeminiDirect"] = "true",
-                            ["Features:Ai.OpenRouter"] = "false",
+                            ["Features:Ai.OpenRouter"] = "true",
                         })
                         .Build());
             }
@@ -878,9 +877,9 @@ public sealed class AiNameTranscriptionJobWorkerTests
             db.AiConnections.Add(new AiConnectionEntity
             {
                 Id = _connectionId,
-                Provider = AiProviders.GeminiDirect,
-                EndpointProfile = "googleGenerativeLanguage",
-                ModelId = AiNameTranscriptionJobWorker.ModelId,
+                Provider = readyCombinedProfile ? AiProviders.OpenRouter : AiProviders.GeminiDirect,
+                EndpointProfile = readyCombinedProfile ? AiProviderCatalog.OpenRouterEndpointProfile : AiProviderCatalog.GeminiEndpointProfile,
+                ModelId = readyCombinedProfile ? AiProviderRuntime.OpenRouterDefaultModel : AiNameTranscriptionJobWorker.ModelId,
                 SecretReference = _secretReference,
                 KeyFingerprint = "sha256:test",
                 CredentialRevision = 1,
@@ -901,7 +900,7 @@ public sealed class AiNameTranscriptionJobWorkerTests
                 TaskType = AiTaskTypes.NameTranscription,
                 AiConnectionId = _connectionId,
                 ConnectionRevision = 1,
-                ModelId = AiNameTranscriptionJobWorker.ModelId,
+                ModelId = readyCombinedProfile ? AiProviderRuntime.OpenRouterDefaultModel : AiNameTranscriptionJobWorker.ModelId,
                 ProcessingStrategy = "expedite_standard",
                 PromptVersion = bundle.PromptVersion,
                 SchemaVersion = bundle.SchemaVersion,
@@ -932,7 +931,7 @@ public sealed class AiNameTranscriptionJobWorkerTests
                     TaskType = AiTaskTypes.InitialGrading,
                     AiConnectionId = _connectionId,
                     ConnectionRevision = 1,
-                    ModelId = AiInitialGradingJobWorker.ModelId,
+                    ModelId = AiProviderRuntime.OpenRouterDefaultModel,
                     ProcessingStrategy = "expedite_standard",
                     PromptVersion = gradingBundle.PromptVersion,
                     SchemaVersion = gradingBundle.SchemaVersion,

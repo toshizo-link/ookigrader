@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserRouter } from "../router";
@@ -114,21 +115,18 @@ afterEach(() => {
 });
 
 describe("ReportsPage bulk result export", () => {
-  it("shows a live pass/fail matrix and provides browser PDF export", () => {
-    const print = vi.fn();
-    Object.defineProperty(window, "print", {
-      configurable: true,
-      value: print,
-    });
+  it("shows student numbers and outcomes in the matrix and exports the filtered PDF", () => {
     renderPage();
-
-    expect(screen.getByRole("heading", { name: "合否表" })).toBeVisible();
-    expect(screen.getByText("合格 1件")).toBeVisible();
-    expect(screen.getByText("80 / 100")).toBeVisible();
-    expect(screen.getByText("合格 80%" )).toBeVisible();
-
-    fireEvent.click(screen.getByRole("button", { name: "合否表をPDF出力" }));
-    expect(print).toHaveBeenCalledOnce();
+    const table = screen.getByRole("columnheader", { name: "生徒番号" }).closest("table")!;
+    expect(within(table).getByRole("rowheader", { name: "S001" })).toBeVisible();
+    expect(within(table).getByRole("link", { name: "合格" })).toHaveAttribute("href", "/results/submission-1");
+    expect(table).not.toHaveTextContent(/佐藤|A組|80%|80 \/ 100/);
+    const pdf = screen.getByRole("link", { name: "合否表をPDFで保存" });
+    const url = new URL(pdf.getAttribute("href")!, window.location.origin);
+    expect(url.pathname).toBe("/api/v1/reports/pass-fail-matrix/pdf");
+    expect(url.searchParams.get("subject")).toBe("理科");
+    expect(url.searchParams.get("passMarkBasisPoints")).toBe("6000");
+    expect(pdf).toHaveAttribute("download", "合否表.pdf");
 
     window.dispatchEvent(
       new CustomEvent("ooki:status", {

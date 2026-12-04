@@ -21,6 +21,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OokiGrader.Application.Abstractions;
 using OokiGrader.Host.Api;
+using OokiGrader.Host.Middleware;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
 using OokiGrader.Preprocessing;
@@ -170,6 +171,29 @@ public sealed class OrderedScanRoutingEndpointsTests
         }
     }
 
+    [Theory]
+    [InlineData("application/pdf-extra")]
+    [InlineData("text/plain")]
+    [InlineData("application/json")]
+    public async Task ClassifierRejectsOtherMediaTypes(string contentType)
+    {
+        await using var application = await RoutingApplication.CreateAsync();
+        using var response = await application.ClassifyAsync(1, "scan.pdf", contentType: contentType);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PdfBodiesRemainRestrictedToEndpointsThatAcceptPdf()
+    {
+        await using var application = await RoutingApplication.CreateAsync();
+        using var pdf = new ByteArrayContent([1]);
+        pdf.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+        using var response = await application.Client.PostAsync("/api/v1/test-mutation", pdf);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+        using var problem = await ReadJsonAsync(response);
+        Assert.Equal("UNSUPPORTED_MEDIA_TYPE", problem.RootElement.GetProperty("code").GetString());
+    }
+
     private static async Task<JsonDocument> ReadJsonAsync(
         HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -192,7 +216,7 @@ public sealed class OrderedScanRoutingEndpointsTests
             Client = host.GetTestClient();
         }
 
-        private HttpClient Client { get; }
+        public HttpClient Client { get; }
 
         public static async Task<RoutingApplication> CreateAsync(
             params SessionSeed[] sessions)
@@ -213,6 +237,8 @@ public sealed class OrderedScanRoutingEndpointsTests
                         services.AddDbContext<OokiGraderDbContext>(
                             options => options.UseSqlite(connection));
                         services.AddSingleton<IContentStore>(contentStore);
+                        services.AddSingleton<IdempotencyLockProvider>();
+                        services.AddSingleton(TimeProvider.System);
                         services.AddSingleton<IPreprocessingService,
                             FakePreprocessingService>();
                         services.AddRateLimiter(options =>
@@ -245,11 +271,16 @@ public sealed class OrderedScanRoutingEndpointsTests
                     webBuilder.Configure(application =>
                     {
                         application.UseRouting();
+                        application.UseMiddleware<RequestGuardsMiddleware>();
                         application.UseAuthentication();
                         application.UseRateLimiter();
                         application.UseAuthorization();
+                        application.UseMiddleware<IdempotencyMiddleware>();
                         application.UseEndpoints(endpoints =>
-                            endpoints.MapOrderedScanRoutingEndpoints());
+                        {
+                            endpoints.MapOrderedScanRoutingEndpoints();
+                            endpoints.MapPost("/api/v1/test-mutation", () => Results.Ok()).AllowAnonymous();
+                        });
                     });
                 })
                 .Build();
@@ -275,7 +306,8 @@ public sealed class OrderedScanRoutingEndpointsTests
         public async Task<HttpResponseMessage> ClassifyAsync(
             byte marker,
             string fileName,
-            int inputOrdinal = 1)
+            int inputOrdinal = 1,
+            string contentType = "application/pdf")
         {
             var bytes = new[] { marker };
             var path = "/api/v1/ordered-scan-routing:classify-page"
@@ -284,8 +316,7 @@ public sealed class OrderedScanRoutingEndpointsTests
             using var request = new HttpRequestMessage(HttpMethod.Post, path);
             request.Headers.Add(TestAuthHandler.RoleHeader, "scanOperator");
             request.Content = new ByteArrayContent(bytes);
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue(
-                "application/pdf");
+            request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
             return await Client.SendAsync(request);
         }
 

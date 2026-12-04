@@ -40,31 +40,33 @@ public static class ReportsEndpoints
                 RegenerateExport)
             .WithTags("Reports")
             .RequireAuthorization("teacher");
-        endpoints.MapGet(
-                "/api/v1/reports/pass-fail-matrix",
-                GetPassFailMatrix)
+        var matrix = endpoints.MapGroup("/api/v1/reports/pass-fail-matrix")
             .WithTags("Reports")
             .RequireAuthorization("results")
             .RequireRateLimiting("search");
+        matrix.MapGet("", (HttpContext context, [AsParameters] MatrixQuery query, OokiGraderDbContext db, CancellationToken token) =>
+            GetPassFailMatrix(context, query, false, db, token));
+        matrix.MapGet("/pdf", (HttpContext context, [AsParameters] MatrixQuery query, OokiGraderDbContext db, CancellationToken token) =>
+            GetPassFailMatrix(context, query, true, db, token)).Produces(200, contentType: "application/pdf").Produces(204);
         return endpoints;
     }
 
+    private sealed record MatrixQuery(
+        [FromQuery(Name = "search")] string? Search, [FromQuery(Name = "from")] DateOnly? From,
+        [FromQuery(Name = "to")] DateOnly? To, [FromQuery(Name = "studentId")] string? StudentId,
+        [FromQuery(Name = "templateId")] string? TemplateId, [FromQuery(Name = "subject")] string? Subject,
+        [FromQuery(Name = "category")] string? Category, [FromQuery(Name = "course")] string? Course,
+        [FromQuery(Name = "class")] string? Class, [FromQuery(Name = "passMarkBasisPoints")] int? PassMarkBasisPoints);
+
     private static async Task<IResult> GetPassFailMatrix(
         HttpContext context,
-        string? search,
-        DateOnly? from,
-        DateOnly? to,
-        string? studentId,
-        string? templateId,
-        string? subject,
-        string? category,
-        string? course,
-        string? @class,
-        int? passMarkBasisPoints,
+        MatrixQuery query,
+        bool downloadPdf,
         OokiGraderDbContext db,
         CancellationToken cancellationToken)
     {
-        var passMark = passMarkBasisPoints ?? 6_000;
+        context.Response.Headers.CacheControl = "private, no-store";
+        var passMark = query.PassMarkBasisPoints ?? 6_000;
         if (passMark is < 0 or > 10_000)
         {
             return ApiHelpers.Problem(
@@ -84,15 +86,8 @@ public static class ReportsEndpoints
                     new BulkTranscriptExportSelector(
                         SubmissionIds: null,
                         Filter: new BulkTranscriptExportFilter(
-                            search,
-                            from,
-                            to,
-                            studentId,
-                            templateId,
-                            subject,
-                            category,
-                            course,
-                            @class,
+                            query.Search, query.From, query.To, query.StudentId, query.TemplateId,
+                            query.Subject, query.Category, query.Course, query.Class,
                             Sort: "studentName")),
                     PassFailMatrixMaximumStudents,
                     PassFailMatrixMaximumResults,
@@ -102,6 +97,7 @@ public static class ReportsEndpoints
         catch (BulkTranscriptSelectionException exception)
             when (exception.ErrorCode == "bulk_export_selection_empty")
         {
+            if (downloadPdf) return Results.NoContent();
             return Results.Ok(new
             {
                 passMarkBasisPoints = passMark,
@@ -221,7 +217,17 @@ public static class ReportsEndpoints
             })
             .ToArray();
 
-        context.Response.Headers.CacheControl = "private, no-store";
+        if (downloadPdf)
+        {
+            var testIndex = tests.Select((test, index) => (test.id, index)).ToDictionary(item => item.id, item => item.index);
+            var byStudent = matrixResults.ToLookup(result => result.studentId);
+            var rows = students.Select(student => new PassFailMatrixPdfRow(student.StudentNumber,
+                byStudent[student.id].ToDictionary(result => testIndex[result.testSessionId],
+                    result => result.status switch { "pass" => true, "fail" => false, _ => (bool?)null }))).ToArray();
+            var bytes = PassFailMatrixPdfRenderer.Render(tests.Select(test => test.title).ToArray(), rows, cancellationToken);
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            return Results.File(bytes, "application/pdf", "合否表.pdf");
+        }
         return Results.Ok(new
         {
             passMarkBasisPoints = passMark,

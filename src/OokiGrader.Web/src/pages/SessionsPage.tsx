@@ -1,15 +1,17 @@
+import { RecentSubmissions } from "../components/RecentSubmissions";
+import "../styles/reception.css";
 import { SessionDateBadge } from "../components/SessionDateBadge";
 import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "../router";
 import { useSession } from "../auth/SessionContext";
 import { Icon } from "../components/Icon";
 import { CrossSessionScanIntake } from "../components/CrossSessionScanIntake";
-import { GradingModeField, useNewSessionGradingMode } from "../components/GradingModeField";
 import { TemplateSessionMetadata } from "../components/TemplateSessionMetadata";
 import {
   ActiveFilterSummary,
   facetOptions,
   facetSuggestions,
+  FilterDisclosure,
   FilterTextInput,
   ListPagination,
   ListSortControls,
@@ -30,7 +32,6 @@ import {
 import { useApiQuery } from "../hooks/useApiQuery";
 import { useListQueryState } from "../hooks/useListQueryState";
 import { ApiError, api, asPaged, newIdempotencyKey } from "../lib/api";
-import { formatDate } from "../lib/format";
 import type {
   PagedResponse,
   TemplateSummary,
@@ -130,6 +131,7 @@ export function SessionsPage() {
   const list = useListQueryState(SESSION_QUERY_OPTIONS);
   const { searchParams } = list;
   const [createOpen, setCreateOpen] = useState(false);
+  const [intakeRevision, setIntakeRevision] = useState(0);
   const state = searchParams.get("state") || "open";
   const from = searchParams.get("from") || "";
   const to = searchParams.get("to") || "";
@@ -209,10 +211,9 @@ export function SessionsPage() {
   ].filter((value): value is { key: string; label: string; value: string } => Boolean(value));
 
   return (
-    <div className="page">
+    <div className="page reception-page">
       <PageHeader
-        eyebrow="答案の受付"
-        title="テスト実施"
+        title="答案受付"
         actions={
           canManageSessions ? (
             <Button leadingIcon="plus" onClick={() => setCreateOpen(true)}>
@@ -226,21 +227,17 @@ export function SessionsPage() {
         onChanged={() => {
           sessions.reload();
           openReceptionSessions.reload();
+          setIntakeRevision(value => value + 1);
         }}
       />
       <Card>
         <div className="list-toolbar">
+          <h2>{state === "open" ? "受付中のテスト" : "テスト一覧"}</h2>
           <SearchInput
             value={list.search}
             onChange={list.setSearch}
             placeholder="テスト名・クラスで検索"
-            label="テスト実施を検索"
-          />
-          <ListSortControls
-            value={list.sort}
-            options={SESSION_SORTS}
-            defaultValue="-testDate"
-            onChange={(value) => list.updateParam("sort", value)}
+            label="受付中のテストを検索"
           />
           {sessions.data ? (
             <span className="result-count">
@@ -248,7 +245,8 @@ export function SessionsPage() {
             </span>
           ) : null}
         </div>
-        <div className="list-filter-panel" aria-label="テスト実施の絞り込み">
+        <FilterDisclosure count={activeFilters.filter(filter => filter.key !== "q" && !(filter.key === "state" && state === "open")).length}>
+        <div className="list-filter-panel" aria-label="テストの絞り込み">
           <label className="filter-field">
             <span>実施状態</span>
             <select
@@ -310,10 +308,17 @@ export function SessionsPage() {
             />
           </label>
         </div>
+          <ListSortControls
+            value={list.sort}
+            options={SESSION_SORTS}
+            defaultValue="-testDate"
+            onChange={(value) => list.updateParam("sort", value)}
+          />
         <ActiveFilterSummary
           filters={activeFilters}
           onClear={() => list.clearFilters(SESSION_FILTER_KEYS, { state: "all" })}
         />
+        </FilterDisclosure>
         {sessions.status === "loading" ? (
           <SkeletonRows rows={6} />
         ) : sessions.status === "error" ? (
@@ -333,7 +338,7 @@ export function SessionsPage() {
             icon="sessions"
             title={
               activeFilters.length
-                ? "条件に一致するテスト実施はありません"
+                ? "条件に一致するテストはありません"
                 : "受付中のテストはありません"
             }
             description={
@@ -360,6 +365,7 @@ export function SessionsPage() {
           onPageSizeChange={list.setPageSize}
         />
       </Card>
+      {canManageSessions && <RecentSubmissions refresh={intakeRevision} />}
       <CreateSessionDialog
         open={canManageSessions && createOpen}
         onClose={() => setCreateOpen(false)}
@@ -400,15 +406,7 @@ function SessionCard({
             session.sessionName ||
             "名称未設定"}
         </h2>
-        <p>
-          {[
-            session.templateTitle,
-            session.classLabel,
-            session.course,
-          ]
-            .filter(Boolean)
-            .join("・") || formatDate(session.testDate)}
-        </p>
+        {(session.classLabel || session.course) && <p>{[session.classLabel, session.course].filter(Boolean).join("・")}</p>}
         <div className="session-card__counts">
           <span>
             <strong>{submissionCount}</strong>
@@ -457,13 +455,11 @@ function CreateSessionDialog({
     classLabel: "",
   });
   const [working, setWorking] = useState(false);
-  const { gradingMode, setGradingMode, batchAvailability } = useNewSessionGradingMode(open);
   const [error, setError] = useState<string>();
   const idempotencyKeyRef = useRef("");
 
   function closeDialog() {
     idempotencyKeyRef.current = "";
-    setGradingMode(undefined);
     onClose();
   }
 
@@ -479,8 +475,7 @@ function CreateSessionDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (working || (gradingMode === "batch" && batchAvailability !== "ready")) return;
-    setGradingMode(gradingMode);
+    if (working) return;
     setWorking(true);
     setError(undefined);
     try {
@@ -494,7 +489,7 @@ function CreateSessionDialog({
           testDate: values.testDate || null,
           classLabel: values.classLabel || undefined,
           openImmediately: true,
-          gradingMode,
+          gradingMode: "standard",
         },
         { idempotencyKey },
       );
@@ -566,11 +561,6 @@ function CreateSessionDialog({
           {selectedTemplate ? (
             <TemplateSessionMetadata template={selectedTemplate} />
           ) : null}
-          <GradingModeField value={gradingMode} availability={batchAvailability}
-            disabled={working} onChange={(value) => {
-              idempotencyKeyRef.current = "";
-              setGradingMode(value);
-            }} />
           <div className="form-grid form-grid--2">
             <Field
               label="実施日（任意）"
@@ -616,7 +606,7 @@ function CreateSessionDialog({
             </Button>
             <Button
               type="submit"
-              disabled={working || !values.templateVersionId || (gradingMode === "batch" && batchAvailability !== "ready")}
+              disabled={working || !values.templateVersionId}
             >
               {working ? "開始しています…" : "答案受付を開始"}
             </Button>

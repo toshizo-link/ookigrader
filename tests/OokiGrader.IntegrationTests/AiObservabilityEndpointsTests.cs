@@ -127,6 +127,11 @@ public sealed class AiObservabilityEndpointsTests
         await using var application =
             await AiMetricsTestApplication.CreateAsync();
 
+        var openRouter = await application.GetAsync("/api/v1/admin/ai-metrics?provider=openRouter", "administrator");
+        openRouter.EnsureSuccessStatusCode();
+        using var filtered = JsonDocument.Parse(await openRouter.Content.ReadAsStringAsync());
+        Assert.Equal(0, filtered.RootElement.GetProperty("totals").GetProperty("requestCount").GetInt32());
+
         var oversized = await application.GetAsync(
             "/api/v1/admin/ai-metrics?days=91",
             "administrator");

@@ -45,7 +45,8 @@ internal sealed record CanonicalTemplateGenerationQuestion(
     IReadOnlyList<TemplateExtractionReviewIssue> ReviewIssues,
     string? MajorQuestionLabel = null,
     string? MiddleQuestionLabel = null,
-    string? MinorQuestionLabel = null);
+    string? MinorQuestionLabel = null,
+    string? PrintedPointAllocation = null);
 
 internal static class TemplateGenerationDraftFactory
 {
@@ -116,7 +117,8 @@ internal static class TemplateGenerationDraftFactory
                         question.ReviewIssues,
                         question.MajorQuestionLabel,
                         question.MiddleQuestionLabel,
-                        question.MinorQuestionLabel))
+                        question.MinorQuestionLabel,
+                        question.PrintedPointAllocation))
                     .ToArray()))
                 .ToArray(),
             extraction.ReviewIssues,

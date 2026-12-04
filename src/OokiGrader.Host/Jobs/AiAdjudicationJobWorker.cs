@@ -45,6 +45,7 @@ public sealed partial class AiAdjudicationJobWorker : BackgroundService
     private readonly IAiPromptBundleCatalog _promptCatalog;
     private readonly IAiSecretStore _secretStore;
     private readonly TimeProvider _timeProvider;
+    private readonly OpenRouterPricingCatalog? _pricingCatalog;
     private readonly ILogger<AiAdjudicationJobWorker> _logger;
     private readonly AiAdjudicationJobWorkerOptions _options;
     private readonly string _workerId = $"gemini-adjudicate-{Guid.NewGuid():N}";
@@ -60,7 +61,8 @@ public sealed partial class AiAdjudicationJobWorker : BackgroundService
         IOptions<AiAdjudicationJobWorkerOptions> options,
         ILogger<AiAdjudicationJobWorker> logger,
         IAiProviderClientResolver? providerResolver = null,
-        IAiProviderFeaturePolicy? providerFeaturePolicy = null)
+        IAiProviderFeaturePolicy? providerFeaturePolicy = null,
+        OpenRouterPricingCatalog? pricingCatalog = null)
     {
         _dbContextFactory = dbContextFactory;
         _writeCoordinator = writeCoordinator;
@@ -72,6 +74,7 @@ public sealed partial class AiAdjudicationJobWorker : BackgroundService
         _promptCatalog = promptCatalog;
         _secretStore = secretStore;
         _timeProvider = timeProvider;
+        _pricingCatalog = pricingCatalog;
         _logger = logger;
         _options = options.Value;
         _options.Validate();
@@ -90,8 +93,8 @@ public sealed partial class AiAdjudicationJobWorker : BackgroundService
         var dispatchCommitted = false;
         try
         {
-            claim = await PrepareAsync(lease, cancellationToken)
-                .ConfigureAwait(false);
+            claim = await BudgetPriceLookup.PrepareAsync(_pricingCatalog, _timeProvider,
+                lookup => PrepareAsync(lease, lookup, cancellationToken), cancellationToken).ConfigureAwait(false);
             if (claim is null)
             {
                 return true;
@@ -299,6 +302,7 @@ public sealed partial class AiAdjudicationJobWorker : BackgroundService
 
     private Task<PreparedClaim?> PrepareAsync(
         JobLease lease,
+        BudgetPriceLookup lookup,
         CancellationToken cancellationToken)
     {
         return _writeCoordinator.ExecuteAsync(async token =>
@@ -437,20 +441,11 @@ public sealed partial class AiAdjudicationJobWorker : BackgroundService
                 }
             }
 
-            var pricing = await db.PricingSnapshots
-                .AsNoTracking()
-                .Where(item =>
-                    item.Provider == profile.AiConnection.Provider
-                    && item.ModelId == profile.ModelId
-                    && item.EffectiveAt <= now)
-                .OrderByDescending(item => item.EffectiveAt)
-                .ThenByDescending(item => item.CapturedAt)
-                .ThenByDescending(item => item.Id)
-                .FirstOrDefaultAsync(token)
-                .ConfigureAwait(false);
             var budget = await db.AiBudgetPolicies
                 .SingleOrDefaultAsync(item => item.Id == "default", token)
                 .ConfigureAwait(false);
+            var pricing = await lookup.FindAsync(db, profile.AiConnection.Provider, profile.ModelId,
+                true, now, token).ConfigureAwait(false);
             request ??= CreateRequest(
                 now,
                 result,

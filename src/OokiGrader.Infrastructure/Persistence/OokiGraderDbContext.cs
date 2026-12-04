@@ -978,6 +978,7 @@ public sealed class OokiGraderDbContext : DbContext, IUnitOfWork
             ConfigureUlid(builder, entity => entity.AssignedStudentId);
             ConfigureUlid(builder, entity => entity.UploadedByStaffUserId);
             ConfigureUlid(builder, entity => entity.CurrentGradingRunId);
+            ConfigureUlid(builder, entity => entity.PendingRegradeId);
             ConfigureUlid(builder, entity => entity.OriginalFileObjectId);
             ConfigureUlid(builder, entity => entity.OrderedScanBatchId);
             builder.Property(entity => entity.State).HasMaxLength(64);

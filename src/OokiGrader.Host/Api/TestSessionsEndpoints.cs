@@ -780,8 +780,7 @@ public static class TestSessionsEndpoints
             }
         }
 
-        var grading = await CapabilitiesEndpoints.ResolveGradingModeAsync(
-            request.GradingMode, context, db, cancellationToken);
+        var grading = CapabilitiesEndpoints.ResolveGradingMode(request.GradingMode, context);
         if (grading.Error is not null) return grading.Error;
 
         var version = await db.TemplateVersions
@@ -936,8 +935,7 @@ public static class TestSessionsEndpoints
 
         if (request.GradingMode is not null)
         {
-            var grading = await CapabilitiesEndpoints.ResolveGradingModeAsync(
-                request.GradingMode, context, db, cancellationToken);
+            var grading = CapabilitiesEndpoints.ResolveGradingMode(request.GradingMode, context);
             if (grading.Error is not null) return grading.Error;
             session.GradingMode = grading.Mode;
         }

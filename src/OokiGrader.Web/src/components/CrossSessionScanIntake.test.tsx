@@ -93,7 +93,10 @@ describe("CrossSessionScanIntake", () => {
     expect(mocks.post.mock.calls.every((call) => call[1] instanceof Blob)).toBe(true);
     expect(await screen.findAllByText("受付先決定")).toHaveLength(2);
 
-    fireEvent.click(screen.getByRole("button", { name: "仕分け結果で受付を開始" }));
+    expect(screen.getByRole("button", { name: "仕分けをやり直す" })).not.toHaveAccessibleDescription("AIを使用します");
+    const start = screen.getByRole("button", { name: "この内容で答案を取り込む" });
+    expect(start).toHaveAccessibleDescription("AIを使用します");
+    fireEvent.click(start);
 
     await waitFor(() => expect(mocks.uploadFile).toHaveBeenCalledTimes(2));
     expect(mocks.uploadFile.mock.calls.map(([file]) => (file as File).name)).toEqual([
@@ -141,7 +144,7 @@ describe("CrossSessionScanIntake", () => {
     expect(await screen.findByText("受付先を確認")).toBeVisible();
     const destination = screen.getByLabelText("0001.pdfの受付先");
     fireEvent.change(destination, { target: { value: "session-2" } });
-    expect(screen.getByRole("button", { name: "仕分け結果で受付を開始" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "この内容で答案を取り込む" })).toBeEnabled();
   });
 
   it("splits a combined PDF before classifying and uploading its pages", async () => {
@@ -159,7 +162,7 @@ describe("CrossSessionScanIntake", () => {
     for (const [, body] of mocks.post.mock.calls) {
       expect((await PDFDocument.load(await readPdfBytes(body as Blob))).getPageCount()).toBe(1);
     }
-    fireEvent.click(screen.getByRole("button", { name: "仕分け結果で受付を開始" }));
+    fireEvent.click(screen.getByRole("button", { name: "この内容で答案を取り込む" }));
     await waitFor(() => expect(mocks.uploadFile).toHaveBeenCalledTimes(4));
     expect(mocks.uploadFile.mock.calls.map((call) => call[1].inputOrdinal)).toEqual([1, 2, 3, 4]);
     expect(await screen.findAllByText("受付完了")).toHaveLength(4);

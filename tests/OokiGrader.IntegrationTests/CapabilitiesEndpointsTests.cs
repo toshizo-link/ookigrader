@@ -13,7 +13,7 @@ namespace OokiGrader.IntegrationTests;
 public sealed class CapabilitiesEndpointsTests
 {
     [Fact]
-    public async Task CapabilitiesAcceptAnActiveCapabilityPassedHealthyExactProfile()
+    public async Task RetiredGeminiKeyCannotEnableAiOrBatchEvenWhenOlderConfigurationExplicitlyEnabledIt()
     {
         await using var connection = new SqliteConnection(
             "Data Source=:memory:");
@@ -42,7 +42,7 @@ public sealed class CapabilitiesEndpointsTests
             promptCatalog,
             CancellationToken.None);
         Assert.True(unavailable.Reports.PdfExport);
-        Assert.True(unavailable.Ai.TemplateGeneration.Enabled);
+        Assert.False(unavailable.Ai.TemplateGeneration.Enabled);
         Assert.False(unavailable.Ai.TemplateGeneration.Ready);
         Assert.False(unavailable.Ai.GeminiBatch.Ready);
 
@@ -111,34 +111,14 @@ public sealed class CapabilitiesEndpointsTests
             configuration,
             promptCatalog,
             CancellationToken.None);
-        Assert.Equal(AiProviders.GeminiDirect, ready.Ai.Provider);
-        Assert.Equal(
-            aiConnection.ModelId,
-            ready.Ai.ModelId);
-        Assert.True(ready.Ai.TemplateGeneration.Ready);
-        Assert.True(ready.Ai.SemanticGrading.Ready);
-        Assert.True(ready.Ai.GeminiBatch.Ready);
+        Assert.Equal(AiProviders.OpenRouter, ready.Ai.Provider);
         Assert.False(ready.Ai.OpenRouterEnabled);
+        Assert.False(ready.Ai.TemplateGeneration.Ready);
+        Assert.False(ready.Ai.SemanticGrading.Ready);
+        Assert.False(ready.Ai.GeminiBatch.Enabled);
+        Assert.False(ready.Ai.GeminiBatch.Ready);
         Assert.False(ready.Safety.AutomaticAssignment);
         Assert.False(ready.Safety.AutomaticFinalization);
-
-        var initialProfile = await db.AiTaskProfiles.SingleAsync(item => item.TaskType == AiTaskTypes.InitialGrading);
-        initialProfile.ProcessingStrategy = "queued_standard";
-        await db.SaveChangesAsync();
-        Assert.True((await CapabilitiesEndpoints.ReadAsync(db, configuration, promptCatalog, CancellationToken.None)).Ai.GeminiBatch.Ready);
-
-        aiConnection.LastBatchCapabilityProbeState = "failed";
-        aiConnection.LastBatchCapabilityProbeErrorCode =
-            "gemini_batch_probe_failed";
-        await db.SaveChangesAsync();
-        var batchUnavailable = await CapabilitiesEndpoints.ReadAsync(
-            db,
-            configuration,
-            promptCatalog,
-            CancellationToken.None);
-        Assert.True(batchUnavailable.Ai.TemplateGeneration.Ready);
-        Assert.True(batchUnavailable.Ai.SemanticGrading.Ready);
-        Assert.False(batchUnavailable.Ai.GeminiBatch.Ready);
     }
 
     [Fact]

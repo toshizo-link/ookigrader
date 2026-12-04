@@ -469,11 +469,7 @@ export function OrderedScanUploadBoard({
     <Card className="upload-board ordered-scan-board">
       <div className="card__header">
         <div>
-          <h2>スキャン順で答案をアップロード</h2>
-          <p>
-            複数ページの答案PDFもそのまま選べます。自動で1ページずつに分割します。氏名は各答案の1ページ目から読み取ります。
-            {validExpectedPageCount && validExpectedPageCount > 1 ? ` 生徒ごとに1〜${validExpectedPageCount}ページの順でスキャンしてください。` : null}
-          </p>
+          <h2>答案PDFの取り込み</h2>
         </div>
         {validExpectedPageCount ? (
           <Badge tone="info">1答案 {validExpectedPageCount}ページ</Badge>
@@ -493,13 +489,14 @@ export function OrderedScanUploadBoard({
         </InlineAlert>
       ) : (
         <>
-          <InlineAlert tone="warning" title="生徒ごとにページ順に並べてください">
-            <p>
-              各生徒の答案を1ページ目から最後のページまで続けて並べてください。ページの種類や抜けは確認できますが、2ページ目以降だけでは別の生徒との取り違えを判定できません。
+          {validExpectedPageCount > 1 && isOpen && (
+            <p className="ordered-scan-instructions">
+              生徒ごとに1〜{validExpectedPageCount}ページの順でスキャンしてください。
+              氏名は1ページ目で読み取ります。別の生徒の2ページ目以降が混ざると識別できません。
             </p>
-          </InlineAlert>
+          )}
           {!isOpen ? (
-            <InlineAlert tone="warning" title="答案の受付は終了しています">
+            <InlineAlert tone="warning" title="受付は終了しています">
               <p>
                 新しいページの送信はできません。送信済みの答案の状況は引き続き確認できます。
               </p>
@@ -724,7 +721,7 @@ export function OrderedScanUploadBoard({
                     <Button
                       onClick={() => void finalizeBatch()}
                       disabled={working || !canFinalize}
-                      leadingIcon="check"
+                      leadingIcon="spark"
                     >
                       {working ? "処理中…" : "生徒ごとにまとめて採点へ"}
                     </Button>
@@ -746,7 +743,7 @@ export function OrderedScanUploadBoard({
                 </span>
               </div>
               {batch.status === "processing" ? (
-                <p>ページの順番を確認し、生徒ごとの答案にまとめています。この画面を閉じても処理は続きます。</p>
+                <p>生徒ごとに答案をまとめています。</p>
               ) : null}
               {!pages.length && batch.status === "draft" ? (
                 <p>
@@ -789,7 +786,7 @@ export function OrderedScanUploadBoard({
                 <Button
                   onClick={() => void finalizeBatch()}
                   disabled={working}
-                  leadingIcon="check"
+                  leadingIcon="spark"
                 >
                   {working ? "処理中…" : "生徒ごとにまとめて採点へ"}
                 </Button>

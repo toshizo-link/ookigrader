@@ -4,6 +4,7 @@ import { useSession } from "../auth/SessionContext";
 import { Icon } from "../components/Icon";
 import {
   ActiveFilterSummary,
+  FilterDisclosure,
   facetOptions,
   facetSuggestions,
   FilterTextInput,
@@ -27,7 +28,7 @@ import {
 } from "../components/ui";
 import { useApiQuery, type ApiQuery } from "../hooks/useApiQuery";
 import { useListQueryState } from "../hooks/useListQueryState";
-import { ApiError, api, asPaged, newIdempotencyKey } from "../lib/api";
+import { ApiError, api, apiPath, asPaged, newIdempotencyKey } from "../lib/api";
 import {
   formatDate,
   formatPercentageBasisPoints,
@@ -237,25 +238,13 @@ export function ReportsPage() {
         ),
       ),
   );
+  const matrixFilters = {
+    search: searchParams.get("q"), from, to, studentId, templateId, subject, category, course,
+    class: classFilter, passMarkBasisPoints: Math.round(passMarkPercent * 100),
+  };
   const matrix = useApiQuery<PassFailMatrix>(
     `pass-fail-matrix:${list.filterFingerprint}:${passMarkPercent}`,
-    (signal) =>
-      api.get(
-        "/reports/pass-fail-matrix",
-        {
-          search: searchParams.get("q"),
-          from: from || undefined,
-          to: to || undefined,
-          studentId: studentId || undefined,
-          templateId: templateId || undefined,
-          subject: subject || undefined,
-          category: category || undefined,
-          course: course || undefined,
-          class: classFilter || undefined,
-          passMarkBasisPoints: Math.round(passMarkPercent * 100),
-        },
-        signal,
-      ),
+    (signal) => api.get("/reports/pass-fail-matrix", matrixFilters, signal),
   );
 
   useEffect(() => {
@@ -597,7 +586,7 @@ export function ReportsPage() {
   return (
     <div className="page reports-page">
       <PageHeader
-        title="採点結果・PDF"
+        title="採点結果"
       />
       {exportStatus && (!bulkExportId || exportStatus.id === bulkExportId) ? (
         <InlineAlert
@@ -668,6 +657,7 @@ export function ReportsPage() {
       ) : null}
       <PassFailMatrixCard
         matrix={matrix}
+        pdfUrl={apiPath("/reports/pass-fail-matrix/pdf", matrixFilters)}
         passMarkPercent={passMarkPercent}
         onPassMarkChange={setPassMarkPercent}
       />
@@ -679,96 +669,99 @@ export function ReportsPage() {
             placeholder="生徒名・番号・テスト名で検索"
             label="確定結果を検索"
           />
-          <ListSortControls
-            value={list.sort}
-            options={REPORT_SORTS}
-            defaultValue="-testDate"
-            onChange={(value) => list.updateParam("sort", value)}
-          />
+
           {results.data ? (
             <span className="result-count">
               約{results.data.totalApproximate ?? results.data.items.length}件
             </span>
           ) : null}
         </div>
-        <div className="list-filter-panel" aria-label="確定結果の絞り込み">
-          <label className="filter-field">
-            <span>生徒</span>
-            <select
-              value={studentId}
-              onChange={(event) => list.updateParam("studentId", event.target.value)}
-            >
-              <option value="">すべての生徒</option>
-              {studentId && !students.some((item) => item.value === studentId) ? (
-                <option value={studentId}>{studentId}</option>
-              ) : null}
-              {students.map((item) => (
-                <option value={item.value} key={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="filter-field">
-            <span>ひな形</span>
-            <select
-              value={templateId}
-              onChange={(event) => list.updateParam("templateId", event.target.value)}
-            >
-              <option value="">すべてのひな形</option>
-              {templateId && !templates.some((item) => item.value === templateId) ? (
-                <option value={templateId}>{templateId}</option>
-              ) : null}
-              {templates.map((item) => (
-                <option value={item.value} key={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <FilterTextInput
-            label="教科"
-            value={subject}
-            suggestions={subjects}
-            onCommit={(value) => list.updateParam("subject", value)}
-          />
-          <FilterTextInput
-            label="テストの用途"
-            value={category}
-            suggestions={categories}
-            onCommit={(value) => list.updateParam("category", value)}
-          />
-          <FilterTextInput
-            label="コース"
-            value={course}
-            suggestions={courses}
-            onCommit={(value) => list.updateParam("course", value)}
-          />
-          <FilterTextInput
-            label="クラス"
-            value={classFilter}
-            suggestions={classes}
-            onCommit={(value) => list.updateParam("class", value)}
-          />
-          <label className="filter-field">
-            <span>開始日</span>
-            <input
-              type="date"
-              value={from}
-              max={to || undefined}
-              onChange={(event) => list.updateParam("from", event.target.value)}
+        <FilterDisclosure count={activeFilters.length} label="絞り込み・並び替え">
+          <div className="list-filter-panel" aria-label="確定結果の絞り込み">
+            <label className="filter-field">
+              <span>生徒</span>
+              <select
+                value={studentId}
+                onChange={(event) => list.updateParam("studentId", event.target.value)}
+              >
+                <option value="">すべての生徒</option>
+                {studentId && !students.some((item) => item.value === studentId) ? (
+                  <option value={studentId}>{studentId}</option>
+                ) : null}
+                {students.map((item) => (
+                  <option value={item.value} key={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="filter-field">
+              <span>ひな形</span>
+              <select
+                value={templateId}
+                onChange={(event) => list.updateParam("templateId", event.target.value)}
+              >
+                <option value="">すべてのひな形</option>
+                {templateId && !templates.some((item) => item.value === templateId) ? (
+                  <option value={templateId}>{templateId}</option>
+                ) : null}
+                {templates.map((item) => (
+                  <option value={item.value} key={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <FilterTextInput
+              label="教科"
+              value={subject}
+              suggestions={subjects}
+              onCommit={(value) => list.updateParam("subject", value)}
             />
-          </label>
-          <label className="filter-field">
-            <span>終了日</span>
-            <input
-              type="date"
-              value={to}
-              min={from || undefined}
-              onChange={(event) => list.updateParam("to", event.target.value)}
+            <FilterTextInput
+              label="テストの用途"
+              value={category}
+              suggestions={categories}
+              onCommit={(value) => list.updateParam("category", value)}
             />
-          </label>
-        </div>
+            <FilterTextInput
+              label="コース"
+              value={course}
+              suggestions={courses}
+              onCommit={(value) => list.updateParam("course", value)}
+            />
+            <FilterTextInput
+              label="クラス"
+              value={classFilter}
+              suggestions={classes}
+              onCommit={(value) => list.updateParam("class", value)}
+            />
+            <label className="filter-field">
+              <span>開始日</span>
+              <input
+                type="date"
+                value={from}
+                max={to || undefined}
+                onChange={(event) => list.updateParam("from", event.target.value)}
+              />
+            </label>
+            <label className="filter-field">
+              <span>終了日</span>
+              <input
+                type="date"
+                value={to}
+                min={from || undefined}
+                onChange={(event) => list.updateParam("to", event.target.value)}
+              />
+            </label>
+          </div>
+          <ListSortControls
+            value={list.sort}
+            options={REPORT_SORTS}
+            defaultValue="-testDate"
+            onChange={(value) => list.updateParam("sort", value)}
+          />
+        </FilterDisclosure>
         <ActiveFilterSummary
           filters={activeFilters}
           onClear={() => list.clearFilters(REPORT_FILTER_KEYS)}
@@ -855,7 +848,7 @@ export function ReportsPage() {
                         10_000
                       : undefined);
                   return (
-                    <tr key={result.id} className={selectedRows.has(result.id) ? "is-selected" : ""}>
+                    <tr key={result.id} className={`linked-table-row${selectedRows.has(result.id) ? " is-selected" : ""}`}>
                       {canBulkExport ? <td className="selection-cell">
                         <input
                           type="checkbox"
@@ -901,8 +894,9 @@ export function ReportsPage() {
                       </td>
                       <td className="table-action">
                         <Link
+                          className="linked-table-row__link"
                           to={`/results/${encodeURIComponent(result.id)}`}
-                          aria-label={`${result.studentDisplayName || "生徒"}の結果を開く`}
+                          aria-label={`${result.studentDisplayName || "未割り当て"}・${result.testTitle || result.fileName || "テスト"}の結果を開く`}
                         >
                           <Icon name="chevronRight" size={18} />
                         </Link>
@@ -1033,7 +1027,7 @@ export function ReportsPage() {
           <div className="bulk-export-progress">
             <StatusBadge status={exportStatus.state} />
             <div>
-              <strong>
+              <strong aria-live="polite">
                 {exportStatus.processedResultCount || 0} / {exportStatus.resultCount}件
               </strong>
               <progress
@@ -1045,9 +1039,6 @@ export function ReportsPage() {
                 }
               />
             </div>
-            {exportInProgress ? (
-              <p aria-live="polite">画面を閉じてもサーバーで作成は続きます。</p>
-            ) : null}
             {pollError ? (
               <InlineAlert
                 tone="warning"
@@ -1096,11 +1087,12 @@ export function ReportsPage() {
 }
 
 function PassFailMatrixCard({
-  matrix,
+  matrix, pdfUrl,
   passMarkPercent,
   onPassMarkChange,
 }: {
   matrix: ApiQuery<PassFailMatrix>;
+  pdfUrl: string;
   passMarkPercent: number;
   onPassMarkChange: (value: number) => void;
 }) {
@@ -1121,20 +1113,15 @@ function PassFailMatrixCard({
       ),
     [matrixResults],
   );
-  const passCount = matrixResults.filter((result) => result.status === "pass").length;
-  const failCount = matrixResults.filter((result) => result.status === "fail").length;
-
   return (
     <Card className="pass-fail-matrix-card">
       <div className="pass-fail-matrix-heading">
         <div>
           <div className="pass-fail-matrix-title-row">
             <h2>合否表</h2>
-            <Badge tone="success">自動更新</Badge>
           </div>
           <p>
-            現在の絞り込みに一致する確定結果を、生徒×テストの表で表示します。
-            テスト実施にミス数の合格基準がある場合はその基準を優先します。未設定のテストは下の得点率で判定します。
+            合格基準が未設定のテストに限り、ここで指定した得点率で判定します。
           </p>
         </div>
         <div className="pass-fail-matrix-actions">
@@ -1156,15 +1143,11 @@ function PassFailMatrixCard({
             />
             <span>%</span>
           </label>
-          <Button
-            type="button"
-            variant="secondary"
-            leadingIcon="reports"
-            onClick={() => window.print()}
-            disabled={!students.length || !tests.length}
-          >
-            合否表をPDF出力
-          </Button>
+          {matrix.status === "success" && students.length > 0 && tests.length > 0 && (
+            <a className="button button--secondary button--medium" href={pdfUrl} download="合否表.pdf">
+              <Icon name="download" size={18} /> 合否表をPDFで保存
+            </a>
+          )}
         </div>
       </div>
 
@@ -1174,37 +1157,20 @@ function PassFailMatrixCard({
         <ErrorState error={matrix.error} onRetry={matrix.reload} compact />
       ) : students.length && tests.length ? (
         <>
-          <div className="pass-fail-matrix-summary" aria-label="合否集計">
-            <span>生徒 {students.length}名</span>
-            <span>テスト {tests.length}件</span>
-            <strong>合格 {passCount}件</strong>
-            <strong>不合格 {failCount}件</strong>
-          </div>
           <div className="table-scroll pass-fail-matrix-scroll">
             <table className="pass-fail-matrix-table">
               <thead>
                 <tr>
-                  <th>学年・クラス</th>
-                  <th>番号</th>
-                  <th>生徒</th>
+                  <th scope="col">生徒番号</th>
                   {tests.map((test) => (
-                    <th key={test.id}>
-                      <span>{test.title}</span>
-                      <small>{formatDate(test.testDate)}</small>
-                    </th>
+                    <th key={test.id} scope="col">{test.title}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {students.map((student) => (
                   <tr key={student.id}>
-                    <td>
-                      {[student.gradeLabel, student.classLabel]
-                        .filter(Boolean)
-                        .join("・") || "—"}
-                    </td>
-                    <td>{student.studentNumber || "—"}</td>
-                    <th scope="row">{student.displayName}</th>
+                    <th scope="row">{student.studentNumber || "—"}</th>
                     {tests.map((test) => {
                       const result = byStudentAndTest.get(
                         `${student.id}\u0000${test.id}`,
@@ -1222,20 +1188,7 @@ function PassFailMatrixCard({
                         >
                           {result ? (
                             <Link to={`/results/${encodeURIComponent(result.submissionId)}`}>
-                              <strong>
-                                {formatPoints(result.earnedPointsMilli)} / {formatPoints(result.possiblePointsMilli)}{result.correctnessOnly ? "問" : ""}
-                              </strong>
-                              <span>
-                                {result.status === "pass"
-                                  ? "合格"
-                                  : result.status === "fail"
-                                    ? "不合格"
-                                    : "判定なし"}
-                                {result.percentageBasisPoints !== null &&
-                                result.percentageBasisPoints !== undefined
-                                  ? ` ${formatPercentageBasisPoints(result.percentageBasisPoints)}`
-                                  : ""}
-                              </span>
+                              {result.status === "pass" ? "合格" : result.status === "fail" ? "不合格" : "判定なし"}
                             </Link>
                           ) : (
                             <span className="muted">—</span>
@@ -1248,9 +1201,6 @@ function PassFailMatrixCard({
               </tbody>
             </table>
           </div>
-          <p className="pass-fail-print-note">
-            「合否表をPDF出力」を押し、印刷画面で「PDFとして保存」を選択してください。
-          </p>
         </>
       ) : (
         <EmptyState

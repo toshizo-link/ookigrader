@@ -6,6 +6,7 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { ApiError } from "../lib/api";
 import { classNames, initials } from "../lib/format";
 import { Icon, type IconName } from "./Icon";
@@ -30,6 +31,8 @@ export function Button({
         `button--${size}`,
         className,
       )}
+      aria-description={leadingIcon === "spark" ? "AIを使用します" : undefined}
+      title={leadingIcon === "spark" ? "AIを使用します" : undefined}
       {...props}
     >
       {leadingIcon ? <Icon name={leadingIcon} size={18} /> : null}
@@ -177,13 +180,15 @@ const statusMap: Record<string, { label: string; tone: Tone }> = {
   blocked: { label: "利用不可", tone: "danger" },
   unknown: { label: "未設定", tone: "neutral" },
   queued: { label: "待機中", tone: "neutral" },
+  leased: { label: "実行中", tone: "info" },
   running: { label: "実行中", tone: "info" },
   prepared: { label: "送信準備済み", tone: "neutral" },
   submitting: { label: "AI処理を開始中", tone: "info" },
   submitted: { label: "AI処理中", tone: "info" },
   delayed: { label: "処理遅延", tone: "warning" },
   manual_review: { label: "管理者の確認が必要", tone: "danger" },
-  reconcile_required: { label: "リモート照合が必要", tone: "warning" },
+  reconcile_required: { label: "処理結果の確認が必要", tone: "warning" },
+  reconcileRequired: { label: "処理結果の確認が必要", tone: "warning" },
   succeeded: { label: "完了", tone: "success" },
   not_started: { label: "未開始", tone: "neutral" },
   pending: { label: "待機中", tone: "neutral" },
@@ -463,7 +468,7 @@ export function Modal({
         ) || [],
       ).filter(
         (element) =>
-          !element.hasAttribute("hidden") &&
+          !element.closest("[hidden]") &&
           element.getAttribute("aria-hidden") !== "true",
       );
       if (focusable.length === 0) {
@@ -494,7 +499,7 @@ export function Modal({
   }, [open]);
 
   if (!open) return null;
-  return (
+  return createPortal(
     <div
       className="modal-layer"
       role="presentation"
@@ -521,7 +526,7 @@ export function Modal({
         <div className="modal__body">{children}</div>
         {footer ? <footer className="modal__footer">{footer}</footer> : null}
       </div>
-    </div>
+    </div>, document.body
   );
 }
 

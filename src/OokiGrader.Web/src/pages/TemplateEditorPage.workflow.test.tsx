@@ -468,7 +468,7 @@ describe("TemplateEditorPage autosave and publish recovery", () => {
         {
           revision: 7,
           testDate: testDate || null,
-          gradingMode: "batch",
+          gradingMode: "standard",
           classLabel: "6年A組",
         },
         expect.objectContaining({
@@ -589,8 +589,7 @@ describe("TemplateEditorPage autosave and publish recovery", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "受付を開始" }));
     const dialog = screen.getByRole("dialog", { name: "答案受付を開始" });
-    expect(within(dialog).getByLabelText("初回採点の方法")).toHaveValue("batch");
-    fireEvent.change(within(dialog).getByLabelText("初回採点の方法"), { target: { value: "standard" } });
+    expect(within(dialog).queryByLabelText("初回採点の方法")).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(/^実施日/), {
       target: { value: "2026-08-13" },
     });

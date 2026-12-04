@@ -523,7 +523,7 @@ public sealed partial class ResultPdfRenderer : IResultPdfRenderer
         }
     }
 
-    private static List<string> WrapText(
+    internal static List<string> WrapText(
         XGraphics graphics,
         string value,
         XFont font,

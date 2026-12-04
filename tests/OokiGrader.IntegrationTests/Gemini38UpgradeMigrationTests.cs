@@ -258,6 +258,37 @@ public sealed class Gemini38UpgradeMigrationTests
         Assert.Equal(4, await db.AiTaskProfiles.CountAsync(item => item.Active));
     }
 
+    [Fact]
+    public async Task RouterOnlyStartupRestoresSavedRouterModelForAllTasksAndPreservesHistory()
+    {
+        await using var fixture = await Fixture.CreateAsync("gemini-3.5-flash-lite");
+        await using var db = fixture.CreateDbContext();
+        var legacy = await db.AiConnections.SingleAsync();
+        var policy = new AiProviderFeaturePolicy(false, true);
+        var originalProfiles = await db.AiTaskProfiles.Select(p => p.Id).ToArrayAsync();
+        Assert.Equal(0, await AiAdminEndpoints.EnsureCurrentProfilesAsync(db, fixture.Catalog, TimeProvider.System, policy));
+
+        var router = new AiConnectionEntity
+        {
+            Id = UlidId.New(), Provider = AiProviders.OpenRouter,
+            EndpointProfile = AiProviderCatalog.OpenRouterEndpointProfile,
+            ModelId = "an-example/model-for-images", State = "active", LastCapabilityProbeState = "passed",
+            SecretReference = "existing-router-key", KeyFingerprint = "existing",
+            CreatedByStaffUserId = legacy.CreatedByStaffUserId,
+        };
+        db.AiConnections.Add(router);
+        await db.SaveChangesAsync();
+        Assert.Equal(4, await AiAdminEndpoints.EnsureCurrentProfilesAsync(db, fixture.Catalog, TimeProvider.System, policy));
+        Assert.Equal(0, await AiAdminEndpoints.EnsureCurrentProfilesAsync(db, fixture.Catalog, TimeProvider.System, policy));
+        db.ChangeTracker.Clear();
+        var active = await db.AiTaskProfiles.Where(p => p.Active).ToArrayAsync();
+        Assert.Equal(4, active.Length);
+        Assert.All(active, p => { Assert.Equal(router.Id, p.AiConnectionId); Assert.Equal(router.ModelId, p.ModelId); });
+        Assert.Equal(4, await db.AiTaskProfiles.CountAsync(p => originalProfiles.Contains(p.Id) && !p.Active));
+        Assert.Single(await db.AiRequests.Where(r => r.RequestKey == "historical-request" && r.State == "succeeded").ToArrayAsync());
+        Assert.Equal(0, fixture.Provider.ProbeCount);
+    }
+
     private static async Task AssertCurrentProfilesAsync(
         OokiGraderDbContext db,
         ApprovedPromptBundleCatalog catalog,

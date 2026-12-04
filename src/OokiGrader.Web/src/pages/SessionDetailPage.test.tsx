@@ -157,6 +157,8 @@ describe("SessionDetailPage archival", () => {
     queryState.session = makeSession({ state: "open" });
     renderPage();
 
+    expect(screen.getByRole("button", { name: "受付設定" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "この受付の操作" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "受付を終了" })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "アーカイブ" }),
@@ -165,13 +167,12 @@ describe("SessionDetailPage archival", () => {
 });
 
 describe("SessionDetailPage grading mode", () => {
-  it("updates the mode for newly queued submissions with the current session revision", async () => {
+  it("keeps settings behind the reception button and offers no batch setting", () => {
     renderPage();
-    expect(screen.getByRole("button", { name: "採点方法を保存" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("初回採点の方法"), { target: { value: "batch" } });
-    fireEvent.click(screen.getByRole("button", { name: "採点方法を保存" }));
-    await waitFor(() => expect(queryState.reloadSession).toHaveBeenCalledOnce());
-    expect(apiState.patch).toHaveBeenCalledExactlyOnceWith("/test-sessions/session-1", { gradingMode: "batch", revision: 4 });
+    expect(screen.queryByLabelText("合格にする最大ミス数")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "受付設定" }));
+    expect(screen.getByLabelText("合格にする最大ミス数")).toBeVisible();
+    expect(screen.queryByLabelText("初回採点の方法")).not.toBeInTheDocument();
   });
 
   it("shows each batch's actual state and refreshes without starting work", () => {
@@ -189,18 +190,7 @@ describe("SessionDetailPage grading mode", () => {
     expect(apiState.post).not.toHaveBeenCalled();
   });
 
-  it("allows an explicit switch to standard if Batch becomes unavailable", async () => {
-    queryState.session = makeSession({ gradingMode: "batch" });
-    queryState.batchReady = false;
-    renderPage();
-    expect(screen.getByLabelText("初回採点の方法")).toHaveValue("batch");
-    expect(screen.getByRole("option", { name: /Gemini Batch/ })).toBeDisabled();
-    expect(apiState.patch).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("初回採点の方法"), { target: { value: "standard" } });
-    fireEvent.click(screen.getByRole("button", { name: "採点方法を保存" }));
-    await waitFor(() => expect(queryState.reloadSession).toHaveBeenCalledOnce());
-    expect(apiState.patch).toHaveBeenCalledExactlyOnceWith("/test-sessions/session-1", { gradingMode: "standard", revision: 4 });
-  });
+
 });
 
 function renderPage() {

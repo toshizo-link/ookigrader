@@ -36,7 +36,7 @@ vi.mock("../auth/SessionContext", () => ({
 vi.mock("../hooks/useApiQuery", () => ({
   useApiQuery: (key: string) => ({
     data:
-      key === "review-grading"
+      key.startsWith('["question-answers"')
         ? gradeQueue
         : { items: [], nextCursor: null, totalApproximate: 0 },
     error: undefined,
@@ -46,7 +46,7 @@ vi.mock("../hooks/useApiQuery", () => ({
 }));
 
 beforeEach(() => {
-  window.history.replaceState(null, "", "/review?tab=grading");
+  window.history.replaceState(null, "", "/review?tab=grading&questionId=question-1");
 });
 
 afterEach(() => cleanup());

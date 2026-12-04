@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using OokiGrader.Ai.Abstractions;
 using OokiGrader.Application.Identifiers;
 using OokiGrader.Host.Jobs;
+using OokiGrader.Host.Middleware;
 using OokiGrader.Host.Services;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
@@ -38,6 +39,7 @@ public static partial class SubmissionsEndpoints
             "needs_name_review",
             "needs_grade_review",
             "ready_for_review",
+            "review_queue",
             "ready_to_finalize",
             "finalized",
             "failed",
@@ -61,6 +63,8 @@ public static partial class SubmissionsEndpoints
             .RequireAuthorization("teacher");
         group.MapPost("/{submissionId}:markUnidentified", MarkUnidentified)
             .RequireAuthorization("teacher");
+        group.MapPost("/{submissionId}:regrade", RegradeSubmission)
+            .RequireAuthorization("teacher").RequireIdempotency();
         group.MapPost("/{submissionId}:queueGrading", QueueGrading)
             .RequireAuthorization("teacher");
         return endpoints;
@@ -161,6 +165,7 @@ public static partial class SubmissionsEndpoints
                     submission.State == "awaiting_name"
                     || submission.State == "awaiting_grading"
                     || submission.State == "grading"),
+                "review_queue" => ReviewEndpoints.ReviewQueue(query),
                 "ready_for_review" => query.Where(submission =>
                     submission.State == "needs_name_review"
                     || submission.State == "needs_grade_review"
@@ -1019,32 +1024,25 @@ public static partial class SubmissionsEndpoints
             totalEarnedPointsMilli = currentRun?.EarnedPointsMilli,
             submission.TestSession.TemplateVersion.CorrectnessOnly,
             totalPossiblePointsMilli = currentRun?.PossiblePointsMilli,
-            finalizationChecks = new[]
-            {
-                new
-                {
-                    key = "studentAssigned",
-                    label = "生徒または未特定の扱いが確認されています",
-                    passed = submission.AssignedStudentId is not null
-                        || IsExplicitlyUnidentified(submission),
-                },
-                new
-                {
-                    key = "gradingComplete",
-                    label = "採点結果があります",
-                    passed = currentRun is not null,
-                },
-                new
-                {
-                    key = "reviewsResolved",
-                    label = "要確認項目が解決済みです",
-                    passed = currentRun is not null
-                        && currentRun.QuestionResults.All(result =>
-                            !result.ReviewRequired
-                            || result.ReviewStatus == "resolved"),
-                },
-            },
+            finalizationChecks = FinalizationChecks(submission, currentRun),
         });
+    }
+
+    private sealed record FinalizationCheck(string Key, string Label, bool Passed);
+
+    private static IEnumerable<FinalizationCheck> FinalizationChecks(SubmissionEntity submission, GradingRunEntity? run)
+    {
+        yield return new("studentAssigned", "生徒または未特定の扱いが確認されています",
+            submission.AssignedStudentId is not null || IsExplicitlyUnidentified(submission));
+        yield return new("gradingComplete", "採点結果があります", run is not null);
+        yield return new("reviewsResolved", "要確認項目が解決済みです",
+            run is not null && run.QuestionResults.All(result => !result.ReviewRequired || result.ReviewStatus == "resolved"));
+        if (submission.TestSession.State == "archived")
+            yield return new("sessionActive", "この受付はアーカイブされています", false);
+        if (submission.PendingRegradeId is not null)
+            yield return new("regradeComplete", "再採点が終わるまでお待ちください", false);
+        if (submission.VoidedAt is not null)
+            yield return new("activeSubmission", "この答案は取り消されています", false);
     }
 
     private static async Task<IResult> AssignStudent(
@@ -1543,6 +1541,48 @@ public static partial class SubmissionsEndpoints
         });
     }
 
+    internal static async Task<IResult> RegradeSubmission(string submissionId, HttpContext context,
+        ClaimsPrincipal principal, [FromBody] QueueGradingBody request, OokiGraderDbContext db,
+        IConfiguration configuration, TimeProvider clock, CancellationToken token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var submission = await db.Submissions.Include(item => item.TestSession)
+            .ThenInclude(session => session.TemplateVersion).ThenInclude(version => version.Questions)
+            .Include(item => item.Pages).ThenInclude(page => page.NormalizedFileReference)
+            .ThenInclude(reference => reference.FileObject)
+            .SingleOrDefaultAsync(item => item.Id == submissionId, token);
+        if (submission is null) return Results.NotFound();
+        if (submission.Revision != request.SourceRevision)
+            return ApiHelpers.Problem(context, 412, "REVISION_STALE", "答案が更新されました", "最新の答案を開き直してください。");
+        if (submission.TestSession.State == "archived") return ArchivedSessionReadOnly(context);
+        if (submission.VoidedAt != null || (submission.AssignedStudentId is null && !IsExplicitlyUnidentified(submission)))
+            return ApiHelpers.Problem(context, 409, "REGRADE_UNAVAILABLE", "この答案は再採点できません", "答案の生徒を確認してください。");
+        if (submission.ScanPayloadState != "scan_available" || submission.PreprocessingManifestHash is not { Length: 64 }
+            || submission.PreprocessingCompletedAt is null || submission.Pages.Count == 0
+            || submission.Pages.Any(page => !ResultsEndpoints.IsAvailableNormalizedPage(page)))
+            return ApiHelpers.Problem(context, 409, "REGRADE_SCAN_MISSING", "再採点に使う答案画像がありません", "元の答案をもう一度取り込んでください。");
+        var prefix = $"submission:{submission.Id}:";
+        if (await db.BackgroundJobs.AnyAsync(job => job.DeduplicationKey.StartsWith(prefix)
+                && (job.Type == AiInitialGradingJobWorker.JobType || job.Type == AiInitialGradingJobWorker.ApplyJobType
+                    || job.Type == "provider_free_grade")
+                && (job.State == "queued" || job.State == "leased" || job.State == "retry_waiting"), token)
+            || await AiInitialGradingJobWorker.PendingInitialBatchRequests(db).AnyAsync(r => r.EntityId == submission.Id, token))
+            return ApiHelpers.Problem(context, 409, "GRADING_IN_PROGRESS", "この答案は採点中です", "処理が終わってから再採点してください。");
+        var now = clock.GetUtcNow();
+        submission.PendingRegradeId = UlidId.New(now);
+        var selection = await PrepareGradingJobAsync(db, submission, submission.TestSession.TemplateVersion,
+            now, context, configuration, token);
+        if (selection.Job.Type != AiInitialGradingJobWorker.JobType)
+            return ApiHelpers.Problem(context, 409, "AI_NOT_CONFIGURED", "採点用のAIを利用できません", "「AI設定」で接続と採点モデルを確認してください。");
+        submission.State = "grading";
+        AddAudit(db, now, principal, context, "submission.regrade_requested", submission.Id, "teacher_requested");
+        AddStatusOutbox(db, now, context, submission.Id, submission.State);
+        await db.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        ApiHelpers.SetRevisionEtag(context.Response, submission.Revision);
+        return Results.Accepted($"/api/v1/submissions/{submission.Id}", new { submission.Id, submission.State, submission.Revision });
+    }
+
     private static async Task<IResult> QueueGrading(
         string submissionId,
         HttpContext context,
@@ -1705,14 +1745,11 @@ public static partial class SubmissionsEndpoints
         CancellationToken cancellationToken)
     {
         AiTaskProfileEntity? profile = null;
-        var geminiDirectEnabled = configuration.GetValue(
-            "Features:Ai.GeminiDirect",
-            false);
         var openRouterEnabled = configuration.GetValue(
             "Features:Ai.OpenRouter",
             false);
         if (configuration.GetValue("Features:Grading.Semantic", false)
-            && (geminiDirectEnabled || openRouterEnabled))
+            && openRouterEnabled)
         {
             profile = await db.AiTaskProfiles
                 .AsNoTracking()
@@ -1726,19 +1763,11 @@ public static partial class SubmissionsEndpoints
                     && item.ConnectionRevision
                         == item.AiConnection.CredentialRevision
                     && (item.ProcessingStrategy == "queued_standard"
-                        || item.ProcessingStrategy == "expedite_standard"
-                        || item.ProcessingStrategy == "gemini_batch")
-                    && ((item.AiConnection.Provider
-                        == AiProviders.GeminiDirect
-                            && geminiDirectEnabled)
-                        || (item.AiConnection.Provider
-                                == AiProviders.OpenRouter
-                            && openRouterEnabled))
+                        || item.ProcessingStrategy == "expedite_standard")
+                    && item.AiConnection.Provider == AiProviders.OpenRouter
+                    && openRouterEnabled
                     && item.AiConnection.EndpointProfile
-                        == (item.AiConnection.Provider
-                            == AiProviders.GeminiDirect
-                                ? AiProviderCatalog.GeminiEndpointProfile
-                                : AiProviderCatalog.OpenRouterEndpointProfile)
+                        == AiProviderCatalog.OpenRouterEndpointProfile
                     && (item.AiConnection.Provider
                             != AiProviders.OpenRouter
                         || item.AiConnection.ModelId
@@ -1810,6 +1839,8 @@ public static partial class SubmissionsEndpoints
                 profile.Id,
                 profile.Revision,
                 profile.PromptContentHash);
+        if (submission.PendingRegradeId is not null)
+            deduplicationKey += ":regrade:" + submission.PendingRegradeId;
         var combinedPrefix =
             $"submission:{submission.Id}:gemini-analyze:{manifestHash}:";
         var existing = await db.BackgroundJobs
@@ -1837,7 +1868,8 @@ public static partial class SubmissionsEndpoints
                 {
                     submissionId = submission.Id,
                     templateVersionId = version.Id,
-                    gradingMode = submission.TestSession.GradingMode,
+                    gradingMode = "standard",
+                    regradeId = submission.PendingRegradeId,
                     manifestHash,
                 }),
                 State = "queued",
@@ -2080,6 +2112,7 @@ public static partial class SubmissionsEndpoints
             submission.OriginalFileName,
             fileName = submission.OriginalFileName,
             studentId = submission.AssignedStudent?.Id,
+            nameTranscription = ReviewEndpoints.NameTranscription(submission),
             studentDisplayName = submission.AssignedStudent?.DisplayName,
             studentNumber = submission.AssignedStudent?.StudentNumber,
             submission.UploadCompletedAt,
@@ -2439,6 +2472,7 @@ public static partial class SubmissionsEndpoints
             "budgetBlocked" => "budget_blocked",
             "needsAttention" => "needs_attention",
             "readyForReview" => "ready_for_review",
+            "reviewQueue" => "review_queue",
             "scanDeleted" => "scan_deleted",
             _ => state,
         };
@@ -2473,7 +2507,7 @@ public static partial class SubmissionsEndpoints
         string? DuplicateResolution,
         int? AttemptNumber);
 
-    private sealed record QueueGradingBody(long SourceRevision);
+    internal sealed record QueueGradingBody(long SourceRevision);
 
     private sealed record GradingJobSelection(
         BackgroundJobEntity Job,

@@ -651,7 +651,11 @@ public sealed partial class TemplateGenerationUnitJobWorkerTests
         public static Task<WorkerFixture> CreateAsync(params ProviderAction[] actions) =>
             CreateAsync(haikuFillBlank: false, actions);
 
-        public static async Task<WorkerFixture> CreateAsync(bool haikuFillBlank, params ProviderAction[] actions)
+        public static Task<WorkerFixture> CreateAsync(bool haikuFillBlank, params ProviderAction[] actions) =>
+            CreateWithCatalogAsync(null, haikuFillBlank, actions);
+
+        public static async Task<WorkerFixture> CreateWithCatalogAsync(OpenRouterPricingCatalog? catalog,
+            bool haikuFillBlank, params ProviderAction[] actions)
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
@@ -666,6 +670,7 @@ public sealed partial class TemplateGenerationUnitJobWorkerTests
             var writeCoordinator = new SemaphoreWriteCoordinator();
 
             var services = new ServiceCollection();
+            if (catalog is not null) services.AddSingleton(catalog);
             services.AddLogging();
             services.AddSingleton<TimeProvider>(timeProvider);
             services.AddSingleton<IUlidGenerator>(ids);
@@ -1297,6 +1302,7 @@ public sealed partial class TemplateGenerationUnitJobWorkerTests
             return result with { ReviewPageImages = pages };
         }
         public bool SupplyBookSpread { get; set; }
+        public int? ProviderPdfBytes { get; set; }
 
         public Task<DerivedPdfResult> ExtractAsync(
             Stream source, string sourceName, int firstPage, int lastPage,
@@ -1320,6 +1326,7 @@ public sealed partial class TemplateGenerationUnitJobWorkerTests
                     .Select(item => $"{item.Key}:{item.Value}"));
             var bytes = Encoding.UTF8.GetBytes(
                 $"derived:{firstPage}-{lastPage}:{rotationText}");
+            if (maximumProviderMediaBytes > 0 && ProviderPdfBytes is { } length) Array.Resize(ref bytes, length);
             var applied = rotations.OrderBy(item => item.Key)
                 .Select(item => new AppliedPageRotation(
                     $"page-{item.Key}",

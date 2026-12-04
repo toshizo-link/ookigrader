@@ -88,6 +88,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
     private readonly IAiPromptBundleCatalog _promptCatalog;
     private readonly IAiSecretStore _secretStore;
     private readonly TimeProvider _timeProvider;
+    private readonly OpenRouterPricingCatalog? _pricingCatalog;
     private readonly ILogger<TemplateExtractionJobWorker> _logger;
     private readonly TemplateExtractionJobWorkerOptions _options;
     private readonly string _workerId = $"gemini-template-{Guid.NewGuid():N}";
@@ -104,7 +105,8 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
         IOptions<TemplateExtractionJobWorkerOptions> options,
         ILogger<TemplateExtractionJobWorker> logger,
         IAiProviderClientResolver? providerResolver = null,
-        IAiProviderFeaturePolicy? providerFeaturePolicy = null)
+        IAiProviderFeaturePolicy? providerFeaturePolicy = null,
+        OpenRouterPricingCatalog? pricingCatalog = null)
     {
         _dbContextFactory = dbContextFactory;
         _writeCoordinator = writeCoordinator;
@@ -117,6 +119,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
         _promptCatalog = promptCatalog;
         _secretStore = secretStore;
         _timeProvider = timeProvider;
+        _pricingCatalog = pricingCatalog;
         _logger = logger;
         _options = options.Value;
         _options.Validate();
@@ -136,8 +139,8 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
         var dispatchCommitted = false;
         try
         {
-            claim = await PrepareAsync(lease, cancellationToken)
-                .ConfigureAwait(false);
+            claim = await BudgetPriceLookup.PrepareAsync(_pricingCatalog, _timeProvider,
+                lookup => PrepareAsync(lease, lookup, cancellationToken), cancellationToken).ConfigureAwait(false);
             if (claim is null)
             {
                 return true;
@@ -363,6 +366,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
 
     private Task<PreparedClaim?> PrepareAsync(
         JobLease lease,
+        BudgetPriceLookup lookup,
         CancellationToken cancellationToken)
     {
         return _writeCoordinator.ExecuteAsync(async token =>
@@ -482,7 +486,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
                             item => item.Id == source.FileReferenceId,
                             token)
                         .ConfigureAwait(false);
-                sourceSnapshots.Add(ToSourceSnapshot(source, reference));
+                sourceSnapshots.Add(ToSourceSnapshot(source, reference, version.OriginatingUnitId));
             }
 
             ValidateSources(sourceSnapshots, _options.MaximumMediaBytes);
@@ -539,20 +543,11 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
                 }
             }
 
-            var pricing = await db.PricingSnapshots
-                .AsNoTracking()
-                .Where(item =>
-                    item.Provider == profile.AiConnection.Provider
-                    && item.ModelId == profile.ModelId
-                    && item.EffectiveAt <= now)
-                .OrderByDescending(item => item.EffectiveAt)
-                .ThenByDescending(item => item.CapturedAt)
-                .ThenByDescending(item => item.Id)
-                .FirstOrDefaultAsync(token)
-                .ConfigureAwait(false);
             var budget = await db.AiBudgetPolicies
                 .SingleOrDefaultAsync(item => item.Id == "default", token)
                 .ConfigureAwait(false);
+            var pricing = await lookup.FindAsync(db, profile.AiConnection.Provider, profile.ModelId,
+                budget?.Active == true, now, token, useNativePdfLimit: true).ConfigureAwait(false);
             requestEntity ??= CreateRequest(
                 now,
                 version,
@@ -676,9 +671,10 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
                 lease.CorrelationId,
                 version.Id,
                 version.Revision,
+                payload.ReplaceQuestions,
                 version.DefaultPointsMilli,
                 version.TargetTotalPointsMilli,
-                ToMetadataSnapshot(version.TestTemplate),
+                ToMetadataSnapshot(version),
                 replaceableMetadataFields,
                 profile.Id,
                 profile.Revision,
@@ -1265,6 +1261,8 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
             request.ErrorCode = null;
             request.SafeErrorDetail = null;
             job.ProgressBasisPoints = Math.Max(job.ProgressBasisPoints, 4_000);
+            var dispatchLease = claim.Connection.RequestTimeout(AiTaskTypes.TemplateExtraction) * MaximumProviderPasses + TimeSpan.FromMinutes(1);
+            job.LeaseExpiresAt = now.Add(dispatchLease > _options.LeaseDuration ? dispatchLease : _options.LeaseDuration);
             await db.SaveChangesAsync(token).ConfigureAwait(false);
             await transaction.CommitAsync(token).ConfigureAwait(false);
             return true;
@@ -1296,7 +1294,10 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
                 ?? throw Permanent("template_extract_request_missing");
             var version = await db.TemplateVersions
                 .Include(item => item.TestTemplate)
-                .Include(item => item.Questions)
+                .Include(item => item.Questions).ThenInclude(q => q.AcceptedAnswers)
+                .Include(item => item.Questions).ThenInclude(q => q.QuestionRegion)
+                .Include(item => item.Questions).ThenInclude(q => q.AnswerRegion)
+                .AsSplitQuery()
                 .Include(item => item.Sources)
                 .SingleOrDefaultAsync(
                     item => item.Id == claim.TemplateVersionId,
@@ -1345,8 +1346,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
                 || request.PossibleDuplicate
                 || version.State != "generating"
                 || version.Revision != claim.VersionRevision
-                || version.Questions.Count != 0
-                || version.AiGenerationProvenanceId is not null)
+                || (!claim.ReplaceQuestions && (version.Questions.Count != 0 || version.AiGenerationProvenanceId is not null)))
             {
                 throw Permanent("template_extract_completion_state_invalid");
             }
@@ -1363,6 +1363,18 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
             request.UpdatedAt = now;
             AddUsageAndSettleReservation(db, claim, response, now);
 
+            if (claim.ReplaceQuestions && version.Questions.Count > 0)
+            {
+                foreach (var question in version.Questions.ToArray())
+                {
+                    db.AcceptedAnswers.RemoveRange(question.AcceptedAnswers);
+                    if (question.QuestionRegion is { } questionRegion) db.Regions.Remove(questionRegion);
+                    if (question.AnswerRegion is { } answerRegion) db.Regions.Remove(answerRegion);
+                    db.Questions.Remove(question);
+                }
+                // Release unique question positions before inserting their replacements, inside this transaction.
+                await db.SaveChangesAsync(token).ConfigureAwait(false);
+            }
             PersistDraftProposal(
                 db,
                 version,
@@ -1850,8 +1862,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
     {
         if (version.State != "generating"
             || version.Revision != payload.GenerationRevision
-            || version.AiGenerationProvenanceId is not null
-            || version.Questions.Count != 0
+            || (!payload.ReplaceQuestions && (version.AiGenerationProvenanceId is not null || version.Questions.Count != 0))
             || version.Sources.Count == 0
             || version.Sources.Count > maximumSources
             || version.DefaultPointsMilli <= 0
@@ -1895,16 +1906,18 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
 
     private static SourceSnapshot ToSourceSnapshot(
         TemplateSourceEntity source,
-        FileReferenceEntity? reference)
+        FileReferenceEntity? reference,
+        string? originatingUnitId)
     {
+        var uploaded = reference?.OwnerType == "upload_session" && reference.OwnerId == source.UploadSessionId
+            && reference.Purpose == "template_source" && reference.FileObject.StorageClass == nameof(ContentStorageClass.TemplateSource);
+        var derived = originatingUnitId is not null && reference?.OwnerType == "template_generation_unit"
+            && reference.OwnerId == originatingUnitId && reference.Purpose == "derived_source"
+            && reference.FileObject.StorageClass == nameof(ContentStorageClass.TemplateDerived);
         if (reference is null
             || source.FileReferenceId != reference.Id
-            || reference.OwnerType != "upload_session"
-            || reference.OwnerId != source.UploadSessionId
-            || reference.Purpose != "template_source"
+            || (!uploaded && !derived)
             || reference.FileObject.State != "available"
-            || reference.FileObject.StorageClass
-                != ContentStorageClass.TemplateSource.ToString()
             || reference.FileObject.VerifiedMime is not (
                 "image/png"
                 or "image/jpeg"
@@ -1933,7 +1946,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
             fileObject.Sha256,
             fileObject.Bytes,
             new ContentObjectLocator(
-                ContentStorageClass.TemplateSource,
+                derived ? ContentStorageClass.TemplateDerived : ContentStorageClass.TemplateSource,
                 fileObject.Sha256,
                 fileObject.Bytes,
                 fileObject.Extension));
@@ -2079,7 +2092,7 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
             requestKey,
             version.DefaultPointsMilli,
             version.TargetTotalPointsMilli,
-            ToMetadataSnapshot(version.TestTemplate),
+            ToMetadataSnapshot(version),
             replaceableMetadataFields,
             sources,
             pageCounts);
@@ -2285,6 +2298,9 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
                     currentMetadata.Category,
                     grade_label = currentMetadata.GradeLabel,
                     currentMetadata.Course,
+                    test_type = currentMetadata.TestType,
+                    answer_style = currentMetadata.AnswerStyle,
+                    prompt_system = currentMetadata.PromptSystem,
                 },
                 replaceable_metadata_fields = replaceableMetadataFields
                     .Order(StringComparer.Ordinal),
@@ -2358,13 +2374,16 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
         $"[{issue.Code}] {issue.Message}";
 
     private static TemplateMetadataSnapshot ToMetadataSnapshot(
-        TestTemplateEntity template) =>
+        TemplateVersionEntity version) =>
         new(
-            template.Title,
-            template.Subject,
-            template.Category,
-            template.GradeLabel,
-            template.Course);
+            version.TestTemplate.Title,
+            version.TestTemplate.Subject,
+            version.TestTemplate.Category,
+            version.TestTemplate.GradeLabel,
+            version.TestTemplate.Course,
+            version.TestType?.ToString(),
+            version.AnswerStyle?.ToString(),
+            version.PromptSystem?.ToString());
 
     private static List<string> ApplyInferredMetadata(
         TestTemplateEntity template,
@@ -2574,8 +2593,10 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
             1,
             (Encoding.UTF8.GetByteCount(instruction) + 3L) / 4L);
         var mediaTokens = Math.Max(1, (maximumMediaBytes + 3L) / 4L);
+        var inputTokens = checked(textTokens + mediaTokens);
+        if (pricing.NativePdfContextTokens is > 0) inputTokens = Math.Min(inputTokens, pricing.NativePdfContextTokens.Value);
         return CalculateCost(
-            checked((textTokens + mediaTokens) * maximumPasses),
+            checked(inputTokens * maximumPasses),
             checked((long)maxOutputTokens * maximumPasses),
             0,
             pricing.InputUsdMicrosPerMillionTokens,
@@ -3084,13 +3105,15 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
     private sealed record TemplateExtractionPayload(
         string TemplateVersionId,
         long GenerationRevision,
-        IReadOnlyList<string>? ReplaceableMetadataFields);
+        IReadOnlyList<string>? ReplaceableMetadataFields,
+        bool ReplaceQuestions = false);
 
     private sealed record PreparedClaim(
         string JobId,
         string? CorrelationId,
         string TemplateVersionId,
         long VersionRevision,
+        bool ReplaceQuestions,
         long DefaultPointsMilli,
         long? TargetTotalPointsMilli,
         TemplateMetadataSnapshot CurrentMetadata,
@@ -3115,7 +3138,10 @@ public sealed partial class TemplateExtractionJobWorker : BackgroundService
         string? Subject,
         string? Category,
         string? GradeLabel,
-        string? Course);
+        string? Course,
+        string? TestType,
+        string? AnswerStyle,
+        string? PromptSystem);
 
     private sealed record SourceSnapshot(
         string Id,

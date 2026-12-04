@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using OokiGrader.Host.Jobs;
 
 namespace OokiGrader.IntegrationTests;
@@ -207,6 +208,25 @@ public sealed class TemplateExtractionResponseValidatorTests
         Assert.Equal("大問1", question.MajorQuestionLabel);
         Assert.Equal("問1", question.MiddleQuestionLabel);
         Assert.Null(question.MinorQuestionLabel);
+    }
+
+    [Fact]
+    public void MixedAllocationsUseOnlyPrintedPerItemWeights()
+    {
+        string?[] printed = [null, "各２点", "（０．５点）", "3 marks", "100点満点", "合計8点", "4"];
+        var questions = printed.Select((label, index) =>
+        {
+            var question = JsonSerializer.SerializeToNode(CreateQuestion(
+                $"q{index}", $"{index + 1}", index + 1, "光は［　］する。", "反射"))!.AsObject();
+            question["suggested_points_milli"] = 1380; // An unsupported guess from the old 72-item social studies test.
+            question["printed_point_allocation"] = label;
+            return question;
+        }).ToArray();
+        var result = Validate(questions.Length, questions);
+        var rows = Assert.Single(result.Pages).Questions;
+        Assert.Equal(new long[]{ 1000, 2000, 500, 3000, 1000, 1000, 4000 }, rows.Select(q => q.SuggestedPointsMilli));
+        Assert.Equal(12500, result.TotalPointsMilli);
+        Assert.Empty(rows[0].Warnings);
     }
 
     private static ValidatedTemplateExtraction Validate(

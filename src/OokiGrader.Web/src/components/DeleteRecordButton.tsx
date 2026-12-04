@@ -10,9 +10,10 @@ interface DeleteRecordProps {
   onDelete: () => Promise<unknown>;
   onDeleted: () => void;
   disabled?: boolean;
+  size?: "small" | "medium";
 }
 
-export function DeleteRecordButton({ label, title, target, description, onDelete, onDeleted, disabled }: DeleteRecordProps) {
+export function DeleteRecordButton({ label, title, target, description, onDelete, onDeleted, disabled, size = "small" }: DeleteRecordProps) {
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -33,7 +34,7 @@ export function DeleteRecordButton({ label, title, target, description, onDelete
   }
 
   return <>
-    <Button variant="quiet" size="small" disabled={disabled} onClick={() => { setError(""); setOpen(true); }}>
+    <Button variant="quiet" size={size} disabled={disabled} onClick={() => { setError(""); setOpen(true); }}>
       {label}
     </Button>
     <Modal open={open} onClose={() => !working && setOpen(false)} title={title} size="small"
@@ -48,11 +49,11 @@ export function DeleteRecordButton({ label, title, target, description, onDelete
   </>;
 }
 
-export function DeleteSubmissionButton({ id, target, revision, onDeleted, compact = false, disabled = false }: {
-  id: string; target: string; revision?: number; onDeleted: () => void; compact?: boolean; disabled?: boolean;
+export function DeleteSubmissionButton({ id, target, revision, onDeleted, compact = false, disabled = false, size }: {
+  id: string; target: string; revision?: number; onDeleted: () => void; compact?: boolean; disabled?: boolean; size?: "small" | "medium";
 }) {
   return <DeleteRecordButton label={compact ? "削除" : "答案を削除"} title="答案を削除しますか？"
     target={target} description="この答案と採点結果を一覧・合否履歴から削除し、送信待ちの配信を取り消します。削除後は元に戻せません。"
-    disabled={disabled || !revision} onDeleted={onDeleted}
+    size={size} disabled={disabled || !revision} onDeleted={onDeleted}
     onDelete={() => api.delete(`/submissions/${encodeURIComponent(id)}`, { etag: `"rev-${revision}"` })} />;
 }

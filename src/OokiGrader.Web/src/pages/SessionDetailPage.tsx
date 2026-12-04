@@ -1,10 +1,11 @@
+import "../styles/reception.css";
+import { RegradeSubmissionAction } from "../components/RegenerationActions";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "../router";
 import { useSession } from "../auth/SessionContext";
 import { Icon } from "../components/Icon";
 import { DeleteSubmissionButton } from "../components/DeleteRecordButton";
 import { OrderedScanUploadBoard } from "../components/OrderedScanUploadBoard";
-import { GradingModeField, gradingModeLabels, useBatchAvailability } from "../components/GradingModeField";
 import { PassCriteriaEditor } from "../components/PassCriteriaEditor";
 import {
   Badge,
@@ -34,7 +35,6 @@ import {
 import { submissionWorkflowHref } from "../lib/submissionNavigation";
 import type {
   PagedResponse,
-  SessionGradingMode,
   SubmissionSummary,
   TestSessionSummary,
 } from "../types";
@@ -79,6 +79,7 @@ export function SessionDetailPage() {
   const canManageSession = hasAnyRole("administrator", "teacher");
   const scanOperatorOnly =
     hasAnyRole("scanOperator") && !canManageSession;
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [stateFilter, setStateFilter] = useState("all");
   const [sessionStateWorking, setSessionStateWorking] = useState(false);
@@ -223,7 +224,7 @@ export function SessionDetailPage() {
   return (
     <div className="page session-detail-page">
       <PageHeader
-        eyebrow={data.testDate ? `${formatDate(data.testDate)} 実施` : "実施日未設定"}
+        eyebrow={data.testDate ? `${formatDate(data.testDate)} 実施` : undefined}
         title={
           data.templateTitle ||
           data.title ||
@@ -243,53 +244,30 @@ export function SessionDetailPage() {
             data.course,
           ]
             .filter(Boolean)
-            .join("・") || "詳細未設定"
+            .join("・")
         }
         backAction={
           <Link className="back-link" to="/sessions">
             <Icon name="arrowLeft" size={17} />
-            テスト実施一覧へ
+            答案受付へ
           </Link>
         }
         actions={
           <>
             <StatusBadge status={data.state} />
-            {canManageSession && !isArchived ? (
-              <>
-                {isClosed ? (
-                  <Button
-                    variant="quiet"
-                    disabled={sessionStateWorking}
-                    onClick={() => {
-                      setActionError(undefined);
-                      setArchiveOpen(true);
-                    }}
-                  >
-                    アーカイブ
-                  </Button>
-                ) : null}
-                <Button
-                  variant="secondary"
-                  disabled={sessionStateWorking}
-                  onClick={() => {
-                    if (isOpen) {
-                      setActionError(undefined);
-                      setCloseOpen(true);
-                    } else {
-                      void toggleSessionState();
-                    }
-                  }}
-                >
-                  {sessionStateWorking
-                    ? "変更しています…"
-                    : isOpen
-                      ? "受付を終了"
-                      : data.state === "draft"
-                        ? "受付を開始"
-                        : "受付を再開"}
-                </Button>
-              </>
-            ) : null}
+            {canManageSession && !isArchived && !isOpen && (
+              <Button disabled={sessionStateWorking} onClick={() => void toggleSessionState()}>
+                {sessionStateWorking ? "変更中…" : data.state === "draft" ? "受付を開始" : "受付を再開"}
+              </Button>
+            )}
+            {canManageSession && <Button variant="secondary" onClick={() => setSettingsOpen(true)}>受付設定</Button>}
+            {canManageSession && (isOpen || isClosed) && (
+              <Button variant="quiet" disabled={sessionStateWorking} onClick={() => {
+                setActionError(undefined);
+                if (isOpen) setCloseOpen(true);
+                else setArchiveOpen(true);
+              }}>{isOpen ? "受付を終了" : "アーカイブ"}</Button>
+            )}
           </>
         }
       />
@@ -297,11 +275,6 @@ export function SessionDetailPage() {
         <InlineAlert tone="danger">
           <p>{actionError}</p>
         </InlineAlert>
-      ) : null}
-      {canManageSession ? <PassCriteriaEditor key={`${data.id}:${data.revision}`}
-        session={data} readOnly={isArchived} onSaved={session.reload} /> : null}
-      {canManageSession ? (
-        <SessionGradingModeEditor key={`mode:${data.id}:${data.revision}`} session={data} onSaved={session.reload} />
       ) : null}
       {isArchived ? (
         <InlineAlert tone="info" title="このテスト実施はアーカイブされています">
@@ -548,6 +521,12 @@ export function SessionDetailPage() {
                     <td>{formatDateTime(submission.updatedAt)}</td>
                     {!scanOperatorOnly ? (
                       <td className="table-action">
+                        {canManageSession && submission.studentId && submission.revision != null
+                          && submission.scanPayloadState !== "scan_deleted"
+                          && ["failed", "needs_attention", "needsAttention"].includes(submission.state) && (
+                            <RegradeSubmissionAction submissionId={submission.id} revision={submission.revision}
+                              onQueued={() => { submissions.reload(); summary.reload(); }} />
+                          )}
                         {canManageSession && <DeleteSubmissionButton compact id={submission.id}
                           target={[submission.fileName || "答案", submission.studentDisplayName].filter(Boolean).join("・")}
                           revision={submission.revision} onDeleted={() => { submissions.reload(); summary.reload(); }} />}
@@ -586,6 +565,11 @@ export function SessionDetailPage() {
 
       {canManageSession ? (
         <>
+          <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title="受付設定">
+            <div className="reception-settings">
+              <PassCriteriaEditor key={`${data.id}:${data.revision}`} session={data} readOnly={isArchived} onSaved={session.reload} />
+            </div>
+          </Modal>
           <Modal
             open={closeOpen}
             onClose={() => !sessionStateWorking && setCloseOpen(false)}
@@ -664,59 +648,6 @@ export function SessionDetailPage() {
   );
 }
 
-function SessionGradingModeEditor({ session, onSaved }: {
-  session: TestSessionSummary;
-  onSaved: () => void;
-}) {
-  const currentMode = session.gradingMode ?? "standard";
-  const [mode, setMode] = useState<SessionGradingMode>(currentMode);
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<string>();
-  const archived = session.state === "archived";
-  const availability = useBatchAvailability(!archived);
-  const canSave = !working && mode !== currentMode && (mode === "standard" || availability === "ready");
-
-  async function save() {
-    if (!canSave) return;
-    setWorking(true);
-    setError(undefined);
-    try {
-      await api.patch(`/test-sessions/${encodeURIComponent(session.id)}`, {
-        gradingMode: mode,
-        revision: session.revision,
-      });
-      onSaved();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "採点方法を保存できませんでした。");
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  return (
-    <Card>
-      <div className="card__header">
-        <div>
-          <h2>答案の採点方法</h2>
-          <p>現在の設定は{gradingModeLabels[currentMode]}です。</p>
-        </div>
-      </div>
-      {!archived ? (
-        <div className="stack">
-          <GradingModeField value={mode} onChange={setMode} availability={availability} disabled={working} />
-          <p>変更は、これから初回採点の待ち列に入る答案に適用されます。</p>
-          {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
-          <div>
-            <Button disabled={!canSave} onClick={() => void save()}>
-              {working ? "保存しています…" : "採点方法を保存"}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-    </Card>
-  );
-}
-
 function SummaryMetric({
   label,
   value,
@@ -754,9 +685,6 @@ function SummaryMetric({
 
 function statusHelp(state: string) {
   const messages: Record<string, string> = {
-    preprocessing: "向き・ページ順・解答欄を学校内で確認中",
-    awaiting_ai: "答案はホストに保存済みです",
-    awaitingAi: "答案はホストに保存済みです",
     gemini_batch_running: "送信から24時間以内が完了の目安です",
     geminiBatchRunning: "送信から24時間以内が完了の目安です",
     openrouter_queued: "ホストの待機列から順に処理します",

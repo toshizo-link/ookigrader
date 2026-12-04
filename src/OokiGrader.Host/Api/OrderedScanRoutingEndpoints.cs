@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using OokiGrader.Application.Abstractions;
+using OokiGrader.Host.Middleware;
 using OokiGrader.Host.Services;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
@@ -33,6 +34,7 @@ public static class OrderedScanRoutingEndpoints
                 ClassifyPage)
             .WithTags("Ordered scan routing")
             .Accepts<byte[]>("application/pdf")
+            .AllowNonIdempotentMutation()
             .Produces<OrderedScanRoutingResponse>()
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .WithMetadata(new RequestSizeLimitAttribute(MaximumItemBytes))

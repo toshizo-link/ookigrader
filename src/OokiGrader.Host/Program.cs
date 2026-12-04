@@ -41,13 +41,9 @@ if (externalConfigurationPath is not null)
         optional: false,
         reloadOnChange: false);
 }
-var geminiDirectEnabled = builder.Configuration.GetValue(
-    "Features:Ai.GeminiDirect",
-    false);
 var openRouterEnabled = builder.Configuration.GetValue(
     "Features:Ai.OpenRouter",
     false);
-var standardAiEnabled = geminiDirectEnabled || openRouterEnabled;
 var semanticGradingEnabled = builder.Configuration.GetValue(
     "Features:Grading.Semantic",
     false);
@@ -79,7 +75,7 @@ builder.Services.AddSingleton<IdempotencyLockProvider>();
 builder.Services.AddSingleton<ProtectedCursorCodec>();
 builder.Services.AddSingleton<IAiProviderFeaturePolicy>(
     new AiProviderFeaturePolicy(
-        geminiDirectEnabled,
+        geminiDirectEnabled: false,
         openRouterEnabled));
 builder.Services.AddSingleton<HostCertificateHealthService>();
 builder.Services.AddSingleton<RosterImportStore>();
@@ -105,7 +101,7 @@ builder.Services.AddHostedService(serviceProvider =>
 builder.Services.Configure<AiInitialGradingJobWorkerOptions>(
     builder.Configuration.GetSection("Workers:AiInitialGrading"));
 builder.Services.AddSingleton<AiInitialGradingJobWorker>();
-if (standardAiEnabled && semanticGradingEnabled)
+if (openRouterEnabled && semanticGradingEnabled)
 {
     builder.Services.AddHostedService(serviceProvider =>
         serviceProvider.GetRequiredService<AiInitialGradingJobWorker>());
@@ -113,7 +109,7 @@ if (standardAiEnabled && semanticGradingEnabled)
 builder.Services.Configure<AiNameTranscriptionJobWorkerOptions>(
     builder.Configuration.GetSection("Workers:AiNameTranscription"));
 builder.Services.AddSingleton<AiNameTranscriptionJobWorker>();
-if (standardAiEnabled)
+if (openRouterEnabled)
 {
     builder.Services.AddHostedService(serviceProvider =>
         serviceProvider.GetRequiredService<AiNameTranscriptionJobWorker>());
@@ -124,7 +120,7 @@ builder.Services.AddSingleton<TemplateExtractionJobWorker>();
 builder.Services.Configure<TemplateGenerationUnitJobWorkerOptions>(
     builder.Configuration.GetSection("Workers:TemplateGenerationUnit"));
 builder.Services.AddSingleton<TemplateGenerationUnitJobWorker>();
-if (standardAiEnabled && templateGenerationEnabled)
+if (openRouterEnabled && templateGenerationEnabled)
 {
     builder.Services.AddHostedService(serviceProvider =>
         serviceProvider.GetRequiredService<TemplateExtractionJobWorker>());
@@ -142,21 +138,12 @@ if (pdfReportsEnabled)
         serviceProvider.GetRequiredService<BulkTranscriptExportJobWorker>());
 }
 builder.Services.AddSingleton<IAiPromptBundleCatalog, ApprovedPromptBundleCatalog>();
-builder.Services.AddHttpClient<GeminiDirectClient>(client =>
+builder.Services.AddHttpClient<OpenRouterPricingCatalog>(client =>
     {
-        client.Timeout = Timeout.InfiniteTimeSpan;
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("OokiGrader/0.1");
+        client.Timeout = TimeSpan.FromSeconds(10);
+        client.MaxResponseContentBufferSize = 512 * 1024;
     })
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        AutomaticDecompression =
-            System.Net.DecompressionMethods.GZip
-            | System.Net.DecompressionMethods.Deflate,
-        ConnectTimeout = TimeSpan.FromSeconds(15),
-        MaxConnectionsPerServer = 8,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-    });
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddHttpClient<IAiProviderClient, OpenRouterClient>(client =>
     {
         client.Timeout = Timeout.InfiniteTimeSpan;
@@ -173,12 +160,8 @@ builder.Services.AddHttpClient<IAiProviderClient, OpenRouterClient>(client =>
         PooledConnectionLifetime = TimeSpan.FromMinutes(10),
     });
 builder.Services.AddSingleton<IAiProviderClientResolver, AiProviderClientResolver>();
-builder.Services.AddSingleton<IAiProviderClient>(services =>
-    new GeminiTaskRoutingClient(services.GetRequiredService<GeminiDirectClient>(),
-        services.GetRequiredService<GeminiQuotaCooldownStore>()));
-builder.Services.AddGeminiBatchProcessing(
-    builder.Configuration,
-    runWorker: geminiDirectEnabled && semanticGradingEnabled);
+// Keep polling and reconciling work already accepted before direct Gemini was retired.
+builder.Services.AddGeminiBatchProcessing(builder.Configuration, runWorker: true, finishSubmittedOnly: true);
 builder.Services.AddHostedService<ProviderFreeJobWorker>();
 builder.Services.AddHostedService<RetentionJobWorker>();
 builder.Services.AddHostedService<UploadCleanupWorker>();
@@ -188,8 +171,6 @@ var dataRoot = Path.IsPathFullyQualified(configuredDataRoot)
     ? configuredDataRoot
     : Path.GetFullPath(configuredDataRoot, builder.Environment.ContentRootPath);
 Directory.CreateDirectory(dataRoot);
-builder.Services.AddSingleton(services => new GeminiQuotaCooldownStore(
-    Path.Combine(dataRoot, "ai-routing"), services.GetRequiredService<TimeProvider>()));
 var databasePath = Path.Combine(dataRoot, "ooki-grader.db");
 var secretRoot = Path.Combine(dataRoot, "secrets");
 var dataProtectionKeyRoot = Path.Combine(dataRoot, "data-protection-keys");
@@ -543,14 +524,6 @@ static async Task InitializePersistenceAsync(WebApplication application, string 
     var timeProvider = scope.ServiceProvider.GetRequiredService<TimeProvider>();
     var providerFeaturePolicy = scope.ServiceProvider
         .GetRequiredService<IAiProviderFeaturePolicy>();
-    _ = await Gemini38UpgradeMigration.ApplyAsync(
-        scope.ServiceProvider.GetRequiredService<OokiGraderDbContext>(),
-        promptCatalog,
-        timeProvider,
-        providerFeaturePolicy,
-        scope.ServiceProvider.GetRequiredService<IAiSecretStore>(),
-        scope.ServiceProvider.GetRequiredService<IAiProviderClientResolver>(),
-        application.Lifetime.ApplicationStopping);
     _ = await AiAdminEndpoints.EnsureCurrentProfilesAsync(
         scope.ServiceProvider.GetRequiredService<OokiGraderDbContext>(),
         promptCatalog,

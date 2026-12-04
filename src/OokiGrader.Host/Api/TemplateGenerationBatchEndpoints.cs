@@ -236,7 +236,7 @@ public static class TemplateGenerationBatchEndpoints
         string batchId,
         HttpContext context,
         ClaimsPrincipal principal,
-        [FromBody] TemplateGenerationBatchMutationRequest request,
+        [FromBody] RetryTemplateGenerationBatchRequest request,
         IConfiguration configuration,
         TemplateGenerationFinalizationService service,
         CancellationToken cancellationToken)
@@ -264,7 +264,8 @@ public static class TemplateGenerationBatchEndpoints
                     ApiHelpers.StaffId(principal),
                     principal.IsInRole("administrator"),
                     OperationId(context),
-                    context.TraceIdentifier),
+                    context.TraceIdentifier,
+                    request.ReplaceAll),
                 cancellationToken);
             ApiHelpers.SetRevisionEtag(context.Response, batch.RowVersion);
             return Results.Accepted(
@@ -439,3 +440,5 @@ public sealed record UpdateTemplateGenerationStepSetRequest(
 
 public sealed record TemplateGenerationBatchMutationRequest(
     long? ExpectedRowVersion);
+
+public sealed record RetryTemplateGenerationBatchRequest(long? ExpectedRowVersion, bool ReplaceAll = false);

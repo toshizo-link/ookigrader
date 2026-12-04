@@ -488,50 +488,6 @@ export type paths = {
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/v1/reports/pass-fail-matrix": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly get: {
-            readonly parameters: {
-                readonly query?: {
-                    readonly search?: string;
-                    readonly from?: string;
-                    readonly to?: string;
-                    readonly studentId?: string;
-                    readonly templateId?: string;
-                    readonly subject?: string;
-                    readonly category?: string;
-                    readonly course?: string;
-                    readonly class?: string;
-                    readonly passMarkBasisPoints?: number | string;
-                };
-                readonly header?: never;
-                readonly path?: never;
-                readonly cookie?: never;
-            };
-            readonly requestBody?: never;
-            readonly responses: {
-                /** @description OK */
-                readonly 200: {
-                    headers: {
-                        readonly [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        readonly put?: never;
-        readonly post?: never;
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
     readonly "/api/v1/transcript-exports:preview": {
         readonly parameters: {
             readonly query?: never;
@@ -2770,7 +2726,7 @@ export type paths = {
             };
             readonly requestBody: {
                 readonly content: {
-                    readonly "application/json": components["schemas"]["TemplateGenerationBatchMutationRequest"];
+                    readonly "application/json": components["schemas"]["RetryTemplateGenerationBatchRequest"];
                 };
             };
             readonly responses: {
@@ -3917,6 +3873,45 @@ export type paths = {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/submissions/{submissionId}:regrade": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path: {
+                    readonly submissionId: string;
+                };
+                readonly cookie?: never;
+            };
+            readonly requestBody: {
+                readonly content: {
+                    readonly "application/json": components["schemas"]["QueueGradingBody"];
+                };
+            };
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/submissions/{submissionId}:queueGrading": {
         readonly parameters: {
             readonly query?: never;
@@ -3938,6 +3933,80 @@ export type paths = {
             readonly requestBody: {
                 readonly content: {
                     readonly "application/json": components["schemas"]["QueueGradingBody"];
+                };
+            };
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/review/group-actions/preview": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody: {
+                readonly content: {
+                    readonly "application/json": components["schemas"]["ReviewScope"];
+                };
+            };
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/review/group-actions": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody: {
+                readonly content: {
+                    readonly "application/json": components["schemas"]["GroupActionRequest"];
                 };
             };
             readonly responses: {
@@ -3989,6 +4058,42 @@ export type paths = {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/review/groups": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get: {
+            readonly parameters: {
+                readonly query?: {
+                    readonly groupBy?: string;
+                    readonly templateId?: string;
+                };
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/review/name": {
         readonly parameters: {
             readonly query?: never;
@@ -4001,6 +4106,10 @@ export type paths = {
                 readonly query?: {
                     readonly sessionId?: string;
                     readonly testSessionId?: string;
+                    readonly submissionId?: string;
+                    readonly templateId?: string;
+                    readonly q?: string;
+                    readonly sort?: string;
                     readonly cursor?: string;
                     readonly limit?: number | string;
                     readonly pageSize?: number | string;
@@ -4110,9 +4219,52 @@ export type paths = {
                 readonly query?: {
                     readonly sessionId?: string;
                     readonly studentId?: string;
+                    readonly templateId?: string;
+                    readonly questionId?: string;
+                    readonly q?: string;
+                    readonly submissionId?: string;
                     readonly cursor?: string;
                     readonly limit?: number | string;
                     readonly pageSize?: number | string;
+                };
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/review/grading/groups": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get: {
+            readonly parameters: {
+                readonly query: {
+                    readonly mode: string;
+                    readonly templateId?: string;
+                    readonly studentId?: string;
+                    readonly q?: string;
+                    readonly sort?: string;
                 };
                 readonly header?: never;
                 readonly path?: never;
@@ -4472,6 +4624,60 @@ export type paths = {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/settings/site": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch: {
+            readonly parameters: {
+                readonly query?: never;
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody: {
+                readonly content: {
+                    readonly "application/json": components["schemas"]["SiteSettingsPatch"];
+                };
+            };
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/storage": {
         readonly parameters: {
             readonly query?: never;
@@ -4719,60 +4925,6 @@ export type paths = {
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
-        readonly trace?: never;
-    };
-    readonly "/api/v1/admin/settings/site": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly get: {
-            readonly parameters: {
-                readonly query?: never;
-                readonly header?: never;
-                readonly path?: never;
-                readonly cookie?: never;
-            };
-            readonly requestBody?: never;
-            readonly responses: {
-                /** @description OK */
-                readonly 200: {
-                    headers: {
-                        readonly [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        readonly put?: never;
-        readonly post?: never;
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch: {
-            readonly parameters: {
-                readonly query?: never;
-                readonly header?: never;
-                readonly path?: never;
-                readonly cookie?: never;
-            };
-            readonly requestBody: {
-                readonly content: {
-                    readonly "application/json": components["schemas"]["SiteSettingsPatch"];
-                };
-            };
-            readonly responses: {
-                /** @description OK */
-                readonly 200: {
-                    headers: {
-                        readonly [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
         readonly trace?: never;
     };
     readonly "/api/v1/admin/maintenance:enter": {
@@ -5549,6 +5701,7 @@ export type paths = {
             readonly parameters: {
                 readonly query?: {
                     readonly days?: number | string;
+                    readonly provider?: string;
                 };
                 readonly header?: never;
                 readonly path?: never;
@@ -5910,6 +6063,8 @@ export type paths = {
             readonly parameters: {
                 readonly query?: {
                     readonly limit?: number | string;
+                    readonly status?: string;
+                    readonly before?: string;
                 };
                 readonly header?: never;
                 readonly path?: never;
@@ -5919,6 +6074,101 @@ export type paths = {
             readonly responses: {
                 /** @description OK */
                 readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/reports/pass-fail-matrix": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get: {
+            readonly parameters: {
+                readonly query?: {
+                    readonly search?: string;
+                    readonly from?: string;
+                    readonly to?: string;
+                    readonly studentId?: string;
+                    readonly templateId?: string;
+                    readonly subject?: string;
+                    readonly category?: string;
+                    readonly course?: string;
+                    readonly class?: string;
+                    readonly passMarkBasisPoints?: number | string;
+                };
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/reports/pass-fail-matrix/pdf": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get: {
+            readonly parameters: {
+                readonly query?: {
+                    readonly search?: string;
+                    readonly from?: string;
+                    readonly to?: string;
+                    readonly studentId?: string;
+                    readonly templateId?: string;
+                    readonly subject?: string;
+                    readonly category?: string;
+                    readonly course?: string;
+                    readonly class?: string;
+                    readonly passMarkBasisPoints?: number | string;
+                };
+                readonly header?: never;
+                readonly path?: never;
+                readonly cookie?: never;
+            };
+            readonly requestBody?: never;
+            readonly responses: {
+                /** @description OK */
+                readonly 200: {
+                    headers: {
+                        readonly [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No Content */
+                readonly 204: {
                     headers: {
                         readonly [name: string]: unknown;
                     };
@@ -6140,6 +6390,9 @@ export type components = {
             readonly compatibilityKey: string;
         };
         readonly GenerateTemplateDraftApiRequest: {
+            readonly replaceQuestions?: boolean;
+            /** Format: int64 */
+            readonly revision?: null | number | string;
             readonly priority?: null | string;
             readonly replaceableMetadataFields?: null | readonly string[];
         };
@@ -6149,6 +6402,9 @@ export type components = {
         };
         /** @enum {unknown} */
         readonly GradeLevel: "unknown" | "grade1" | "grade2" | "grade3" | "grade4" | "grade5" | "grade6" | null;
+        readonly GroupActionRequest: {
+            readonly token: string;
+        };
         readonly LoginRequest: {
             readonly username: string;
             readonly password: string;
@@ -6228,8 +6484,8 @@ export type components = {
             readonly awardedPointsMilli: number | string;
             readonly outcome: string;
             readonly transcriptionCorrection: null | string;
-            readonly reasonCode: string;
-            readonly note: null | string;
+            readonly reasonCode?: null | string;
+            readonly note?: null | string;
         };
         readonly PageRegionWriteRequest: {
             /** Format: int32 */
@@ -6314,8 +6570,8 @@ export type components = {
         readonly ReopenBody: {
             /** Format: int64 */
             readonly sourceRevision: number | string;
-            readonly reasonCode: string;
-            readonly note: null | string;
+            readonly reasonCode?: null | string;
+            readonly note?: null | string;
         };
         readonly ReorderQuestionsApiRequest: {
             readonly questionIds?: null | readonly string[];
@@ -6330,6 +6586,18 @@ export type components = {
             readonly reasonCode: null | string;
         };
         readonly ResolveDuplicateRequest: {
+            readonly action: string;
+        };
+        readonly RetryTemplateGenerationBatchRequest: {
+            /** Format: int64 */
+            readonly expectedRowVersion: null | number | string;
+            /** @default false */
+            readonly replaceAll: boolean;
+        };
+        readonly ReviewScope: {
+            readonly groupBy: string;
+            readonly groupId: string;
+            readonly studentId: null | string;
             readonly action: string;
         };
         readonly SaveAiBudgetRequest: {
@@ -6406,6 +6674,8 @@ export type components = {
             readonly password: null | string;
             readonly enabled: boolean;
             readonly dryRun: null | boolean;
+            /** Format: int64 */
+            readonly settingsRevision?: null | number | string;
         };
         readonly SeriesDefaults: {
             readonly testType: null | components["schemas"]["TestType"];
@@ -6427,6 +6697,10 @@ export type components = {
             readonly revision: null | number | string;
             /** Format: int32 */
             readonly haikuTemplatePassCount?: null | number | string;
+            /** Format: int32 */
+            readonly templatePassCount?: null | number | string;
+            /** Format: int32 */
+            readonly scanRetentionCalendarMonths?: null | number | string;
         };
         readonly StaffActionRequest: {
             /** Format: int64 */

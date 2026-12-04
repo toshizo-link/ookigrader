@@ -18,6 +18,7 @@ interface LocationSnapshot {
   search: string;
   hash: string;
   state: unknown;
+  previousHref?: string;
 }
 
 interface NavigateOptions {
@@ -36,11 +37,14 @@ const RouterContext = createContext<RouterValue | null>(null);
 const ParamsContext = createContext<Record<string, string>>({});
 
 function currentLocation(): LocationSnapshot {
+  const entry = window.history.state;
+  const managed = entry != null && typeof entry === "object" && entry.ookiNavigation === 1;
   return {
     pathname: window.location.pathname,
     search: window.location.search,
     hash: window.location.hash,
-    state: window.history.state,
+    state: managed ? entry.state : entry,
+    previousHref: managed ? entry.previousHref : undefined,
   };
 }
 
@@ -61,10 +65,15 @@ export function BrowserRouter({ children }: { children: ReactNode }) {
     }
 
     const href = `${target.pathname}${target.search}${target.hash}`;
+    const current = currentLocation();
+    const previousHref = options.replace
+      ? current.previousHref
+      : `${current.pathname}${current.search}${current.hash}`;
+    const entry = { ookiNavigation: 1, previousHref, state: options.state ?? null };
     if (options.replace) {
-      window.history.replaceState(options.state ?? null, "", href);
+      window.history.replaceState(entry, "", href);
     } else {
-      window.history.pushState(options.state ?? null, "", href);
+      window.history.pushState(entry, "", href);
     }
     setLocation(currentLocation());
   }, []);

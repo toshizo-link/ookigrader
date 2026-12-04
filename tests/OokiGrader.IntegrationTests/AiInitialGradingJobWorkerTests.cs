@@ -1,3 +1,7 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using OokiGrader.Host.Api;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -10,6 +14,7 @@ using OokiGrader.Ai.Gemini;
 using OokiGrader.Application.Abstractions;
 using OokiGrader.Application.Identifiers;
 using OokiGrader.Host.Jobs;
+using OokiGrader.Host.Services;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
 using OokiGrader.Infrastructure.Security;
@@ -432,6 +437,129 @@ public sealed class AiInitialGradingJobWorkerTests
         Assert.False(secondRow.GetProperty("complete").GetBoolean());
         Assert.Equal("根拠を記す。\n例を含める。", secondRow.GetProperty("rubric").GetString());
         Assert.Empty(secondRow.GetProperty("a").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TeacherRegradeReadsTheSamePaperAgainAndReplacesOnlyAfterSuccess(bool rejectSecondRequest)
+    {
+        var calls = 0;
+        const string model = "google/gemini-3.1-flash-lite";
+        await using var fixture = await AiWorkerFixture.CreateAsync(
+            responseFactory: request => ++calls == 2 && rejectSecondRequest
+                ? throw new AiProviderException(AiFailureKind.SafetyBlocked, "validation_test_failure", false)
+                : CreateResponse(request, includeObservation: calls != 1) with
+            {
+                Provider = AiProviders.OpenRouter, RequestedModel = model, ActualModel = model,
+                RoutedProvider = "Google", FinishReason = "stop",
+            }, providerId: AiProviders.OpenRouter, modelId: model);
+        var seeded = await fixture.SeedAsync();
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        string priorId;
+        await using (var db = await fixture.CreateDbContextAsync())
+        {
+            var submission = await db.Submissions.SingleAsync(s => s.Id == seeded.SubmissionId);
+            var prior = await db.GradingRuns.SingleAsync(r => r.Id == submission.CurrentGradingRunId);
+            priorId = prior.Id;
+            var priorResult = await db.QuestionResults.SingleAsync(r => r.GradingRunId == priorId);
+            Assert.Equal("unreadable", priorResult.Outcome);
+            priorResult.ReviewStatus = "resolved";
+            prior.State = "finalized";
+            prior.FinalizedAt = DateTimeOffset.UtcNow;
+            submission.State = "finalized";
+            submission.FinalizedAt = prior.FinalizedAt;
+            await db.SaveChangesAsync();
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Features:Grading.Semantic"] = "true", ["Features:Ai.OpenRouter"] = "true",
+            }).Build();
+            var actor = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, submission.UploadedByStaffUserId)]));
+            var response = await SubmissionsEndpoints.RegradeSubmission(submission.Id, new DefaultHttpContext(), actor,
+                new(submission.Revision), db, config, TimeProvider.System, default);
+            Assert.Equal(202, Assert.IsAssignableFrom<IStatusCodeHttpResult>(response).StatusCode);
+            Assert.Equal(priorId, submission.CurrentGradingRunId);
+            Assert.NotNull(submission.FinalizedAt);
+            var busy = await SubmissionsEndpoints.RegradeSubmission(submission.Id, new DefaultHttpContext(), actor,
+                new(submission.Revision), db, config, TimeProvider.System, default);
+            Assert.Equal(409, Assert.IsAssignableFrom<IStatusCodeHttpResult>(busy).StatusCode);
+        }
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        await using var resultDb = await fixture.CreateDbContextAsync();
+        var updated = await resultDb.Submissions.SingleAsync(s => s.Id == seeded.SubmissionId);
+        var current = await resultDb.GradingRuns.SingleAsync(r => r.Id == updated.CurrentGradingRunId);
+        if (rejectSecondRequest)
+        {
+            Assert.Equal(priorId, current.Id);
+            Assert.Equal("finalized", updated.State);
+            Assert.NotNull(updated.FinalizedAt);
+            Assert.Null(updated.PendingRegradeId);
+            return;
+        }
+        Assert.Equal(priorId, current.SupersedesGradingRunId);
+        Assert.Null(updated.FinalizedAt);
+        Assert.Null(updated.PendingRegradeId);
+        var newResult = await resultDb.QuestionResults.Include(row => row.Revisions).SingleAsync(row => row.GradingRunId == current.Id);
+        Assert.Equal("correct", newResult.Outcome);
+        Assert.Equal("東京", newResult.TranscribedAnswer);
+        Assert.Equal(1_000, newResult.Revisions.Single().AwardedPointsMilli);
+        Assert.Equal("resolved", (await resultDb.QuestionResults.SingleAsync(row => row.GradingRunId == priorId)).ReviewStatus);
+        Assert.NotNull((await resultDb.GradingRuns.FindAsync(priorId))!.FinalizedAt);
+        Assert.Equal(2, fixture.Provider.Requests.Count);
+        Assert.Empty(await resultDb.GuardianDeliveries.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(true, 1_000_000, null)]
+    [InlineData(true, 1, "ai_budget_hard_limit")]
+    [InlineData(false, 1_000_000, "ai_pricing_snapshot_missing")]
+    public async Task OpenRouterGradingLooksUpMissingPriceBeforeBilling(bool catalogAvailable, long dailyLimit, string? expectedError)
+    {
+        const string model = "google/gemini-3.1-flash-lite";
+        int catalogCalls = 0;
+        using var http = new HttpClient(new CatalogHandler(request =>
+        {
+            catalogCalls++;
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Null(request.Headers.Authorization);
+            Assert.Equal($"https://openrouter.ai/api/v1/model/{model}", request.RequestUri?.AbsoluteUri);
+            return catalogAvailable
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("""
+                    {"data":{"id":"google/gemini-3.1-flash-lite","pricing":{"prompt":"0.0000001","completion":"0.0000005",
+                      "overrides":[{"min_prompt_tokens":100000,"prompt":"0.0000005","completion":"0.0000025"}]}}}
+                    """) }
+                : new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+        }));
+        await using var fixture = await AiWorkerFixture.CreateAsync(request => CreateResponse(request) with
+        {
+            Provider = AiProviders.OpenRouter, RequestedModel = model, ActualModel = model, FinishReason = "stop",
+        }, providerId: AiProviders.OpenRouter, modelId: model, pricingCatalog: new OpenRouterPricingCatalog(http));
+        var seeded = await fixture.SeedAsync(activeBudget: true, dailyHardUsdMicros: dailyLimit);
+        await using (var db = await fixture.CreateDbContextAsync())
+        {
+            // Mimics an upgraded host with only its earlier provider's snapshot.
+            (await db.PricingSnapshots.SingleAsync()).Provider = AiProviders.GeminiDirect;
+            await db.SaveChangesAsync();
+        }
+        Assert.True(await fixture.Worker.ProcessNextAsync());
+        Assert.Equal(1, catalogCalls);
+        await using var result = await fixture.CreateDbContextAsync();
+        Assert.Equal(expectedError, (await result.BackgroundJobs.SingleAsync(item => item.Id == seeded.JobId)).ErrorCode);
+        Assert.Equal(expectedError == null ? 1 : 0, fixture.Provider.Requests.Count);
+        var price = await result.PricingSnapshots.SingleOrDefaultAsync(p => p.Provider == AiProviders.OpenRouter);
+        if (catalogAvailable)
+        {
+            Assert.NotNull(price);
+            Assert.Equal(500_000, price.InputUsdMicrosPerMillionTokens);
+            Assert.Equal(2_500_000, price.OutputUsdMicrosPerMillionTokens);
+        }
+        else Assert.Null(price);
+    }
+
+    private sealed class CatalogHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(respond(request));
     }
 
     [Fact]
@@ -1958,7 +2086,8 @@ public sealed class AiInitialGradingJobWorkerTests
             string modelId = AiInitialGradingJobWorker.ModelId,
             IAiProviderFeaturePolicy? providerFeaturePolicy = null,
             int maximumMediaBytes = 17 * 1024 * 1024,
-            int queueBatchSize = 25)
+            int queueBatchSize = 25,
+            OpenRouterPricingCatalog? pricingCatalog = null)
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
@@ -1984,6 +2113,7 @@ public sealed class AiInitialGradingJobWorkerTests
             services.AddSingleton<IWriteCoordinator>(writeCoordinator);
             services.AddSingleton<IContentStore>(contentStore);
             services.AddSingleton<IAiProviderClient>(provider);
+            if (pricingCatalog is not null) services.AddSingleton(pricingCatalog);
             if (providerFeaturePolicy is not null)
             {
                 services.AddSingleton(providerFeaturePolicy);

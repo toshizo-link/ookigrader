@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using OokiGrader.Ai.Abstractions;
 using OokiGrader.Domain.Templates;
 using OokiGrader.Host.Observability;
+using OokiGrader.Host.Services;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
 
@@ -60,8 +61,9 @@ public sealed partial class TemplateGenerationUnitJobWorker
             var prefix = GetGenerationRunRequestKeyPrefix(claim.JobId);
             var suffix = $"answer_review_{ordinal}_{fingerprint}";
             request = request with { RequestKey = prefix + suffix };
-            var preparation = await PrepareAnswerReviewAsync(claim, request, ordinal, suffix, cancellationToken)
-                .ConfigureAwait(false);
+            var preparation = await BudgetPriceLookup.PrepareAsync(_pricingCatalog, _timeProvider,
+                lookup => PrepareAnswerReviewAsync(claim, request, ordinal, suffix, lookup, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
             if (preparation.SavedPatch is not null)
             {
                 using var saved = JsonDocument.Parse(preparation.SavedPatch);
@@ -110,7 +112,7 @@ public sealed partial class TemplateGenerationUnitJobWorker
     }
 
     private Task<ReviewPreparation> PrepareAnswerReviewAsync(UnitClaim claim, AiProviderRequest request,
-        int ordinal, string suffix, CancellationToken cancellationToken) =>
+        int ordinal, string suffix, BudgetPriceLookup lookup, CancellationToken cancellationToken) =>
         _writeCoordinator.ExecuteAsync(async token =>
         {
             await using var db = await _dbContextFactory.CreateDbContextAsync(token).ConfigureAwait(false);
@@ -158,7 +160,7 @@ public sealed partial class TemplateGenerationUnitJobWorker
             var dispatch = new UnitDispatch(_ids.NewId(), request.RequestKey, AnswerReviewPurpose, attemptNumber,
                 Sha256(request.RequestKey), null, request.MaxOutputTokens,
                 request.SystemInstruction + request.UserInstruction, request.Media.Sum(part => part.Bytes.Length));
-            var paid = await ReserveUnitDispatchAsync(db, job, unit, claim, dispatch, _timeProvider.GetUtcNow(), token)
+            var paid = await ReserveUnitDispatchAsync(db, job, unit, claim, dispatch, lookup, _timeProvider.GetUtcNow(), token)
                 .ConfigureAwait(false);
             await transaction.CommitAsync(token).ConfigureAwait(false);
             return new ReviewPreparation(paid, null);
@@ -166,25 +168,23 @@ public sealed partial class TemplateGenerationUnitJobWorker
 
     private async Task<PaidUnitAttempt> ReserveUnitDispatchAsync(
         OokiGraderDbContext db, BackgroundJobEntity job, TemplateGenerationUnitEntity unit,
-        UnitClaim claim, UnitDispatch dispatch, DateTimeOffset now, CancellationToken token)
+        UnitClaim claim, UnitDispatch dispatch, BudgetPriceLookup lookup, DateTimeOffset now, CancellationToken token)
     {
-        var pricing = await db.PricingSnapshots.AsNoTracking()
-            .Where(item => item.Provider == claim.Connection.Provider && item.ModelId == claim.Connection.ModelId
-                && item.EffectiveAt <= now)
-            .OrderByDescending(item => item.EffectiveAt).ThenByDescending(item => item.CapturedAt)
-            .ThenByDescending(item => item.Id).FirstOrDefaultAsync(token).ConfigureAwait(false);
         var budget = await db.AiBudgetPolicies.AsNoTracking().SingleOrDefaultAsync(item => item.Id == "default", token)
             .ConfigureAwait(false);
+        var pricing = await lookup.FindAsync(db, claim.Connection.Provider, claim.Connection.ModelId,
+            budget?.Active == true, now, token, useNativePdfLimit: true).ConfigureAwait(false);
         var reservedUsdMicros = pricing is null ? 0
             : EstimateMaximumCost(pricing, dispatch.MaxOutputTokens, dispatch.Instruction, dispatch.MediaBytes);
         var usageWindow = await GetUsageWindowAsync(db, now, token).ConfigureAwait(false);
         if (budget?.Active == true)
         {
-            if (pricing is null) throw new UnitJobException("COST_RESERVATION_FAILED");
+            if (pricing is null) throw new UnitJobException("AI_PRICING_UNAVAILABLE");
             var spend = await GetCommittedSpendAsync(db, usageWindow, token).ConfigureAwait(false);
-            if (WouldExceedHardLimit(spend.DailyUsdMicros, reservedUsdMicros, budget.DailyHardUsdMicros)
-                || WouldExceedHardLimit(spend.MonthlyUsdMicros, reservedUsdMicros, budget.MonthlyHardUsdMicros))
-                throw new UnitJobException("COST_RESERVATION_FAILED");
+            if (WouldExceedHardLimit(spend.DailyUsdMicros, reservedUsdMicros, budget.DailyHardUsdMicros))
+                throw new UnitJobException("AI_DAILY_BUDGET_LIMIT");
+            if (WouldExceedHardLimit(spend.MonthlyUsdMicros, reservedUsdMicros, budget.MonthlyHardUsdMicros))
+                throw new UnitJobException("AI_MONTHLY_BUDGET_LIMIT");
         }
 
         var parentRequestId = dispatch.RetryOfRequestId;
@@ -217,7 +217,8 @@ public sealed partial class TemplateGenerationUnitJobWorker
         });
         var progress = dispatch.AttemptNumber switch { 1 => 4_000, 2 => 7_000, _ => 8_000 };
         job.ProgressBasisPoints = Math.Max(job.ProgressBasisPoints, progress);
-        var dispatchLease = claim.Connection.Timeout + claim.Connection.Timeout + TimeSpan.FromMinutes(1);
+        var requestTimeout = claim.Connection.RequestTimeout(AiTaskTypes.TemplateExtraction);
+        var dispatchLease = requestTimeout + requestTimeout + TimeSpan.FromMinutes(1);
         job.LeaseExpiresAt = now.Add(dispatchLease > _options.LeaseDuration ? dispatchLease : _options.LeaseDuration);
         await db.SaveChangesAsync(token).ConfigureAwait(false);
         return new PaidUnitAttempt(dispatch.Id,

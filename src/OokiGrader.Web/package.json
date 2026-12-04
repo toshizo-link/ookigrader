@@ -1,7 +1,7 @@
 {
   "name": "ooki-grader-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "api:document": "cross-env ASPNETCORE_ENVIRONMENT=Development Data__Root=obj/openapi-runtime Data__ObjectStore=obj/openapi-runtime/objects Data__Incoming=obj/openapi-runtime/incoming Data__Reports=obj/openapi-runtime/reports dotnet build ../OokiGrader.Host/OokiGrader.Host.csproj --no-restore --disable-build-servers -m:1 /nodeReuse:false -p:OpenApiGenerateDocumentsOnBuild=true",

@@ -1,10 +1,14 @@
+import { gradingReasonText } from "../lib/gradingReason";
+import { focusReviewDetail } from "../lib/focusReviewDetail";
+import { RegradeSubmissionAction } from "../components/RegenerationActions";
+import { WorkflowBackLink } from "../components/WorkflowBackLink";
 import {
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { Link, useNavigate, useParams } from "../router";
+import { useNavigate, useParams } from "../router";
 import { DeleteSubmissionButton } from "../components/DeleteRecordButton";
 import { Icon } from "../components/Icon";
 import {
@@ -41,24 +45,9 @@ import type {
   SubmissionGradingWorkspace,
 } from "../types";
 
-type ViewerMode = "pdf" | "pages";
 type ResultListMode = "all" | "incorrect";
 
-const gradingReasonLabels: Record<string, string> = {
-  ai_always_review: "ひな形で、この設問は毎回先生が確認する設定になっています。",
-  ai_low_confidence: "AIの確信度が50%未満です。元の答案を確認してください。",
-  ai_judgment_uncertain: "AIが採点基準から点数を決められませんでした。",
-  ai_manual_question: "この設問は先生が採点する設定です。",
-  ai_nontext_answer_review: "記入された図や印を文字として読み取れませんでした。",
-  ai_invalid_point_award: "AIの点数がこの設問の配点や採点単位と一致しません。",
-  ai_deterministic_review_required: "登録された採点ルールだけでは判定できませんでした。",
-  ai_deterministic_recomputed: "登録された採点ルールによる判定とAIの判定が異なります。",
-  ai_complete_answer_required: "完答が必要な設問のため、AIの部分点を0点に修正しました。",
-  ai_layout_line_wrap_reconciled: "改行を除くと登録された正答と一致しています。",
-  ai_chunk_observation_conflict: "同じ設問について、答案の読み取り結果が複数ありました。",
-  ai_missing_question: "答案上の解答欄を見つけられませんでした。",
-  ai_unexpected_content: "答案に想定外の内容が検出されました。",
-};
+
 
 interface WorkspaceEnvelope {
   workspace: SubmissionGradingWorkspace;
@@ -69,8 +58,6 @@ interface EditDraft {
   pointsMilli: number;
   outcome: string;
   transcription: string;
-  reasonCode: string;
-  note: string;
 }
 
 interface BulkSnapshot {
@@ -102,7 +89,15 @@ export function SubmissionGradingPage() {
     Boolean(submissionId),
   );
 
-  if (query.status === "loading") {
+  const waitingForRegrade = query.data?.workspace.submission.id === submissionId &&
+    query.data.workspace.submission.state === "grading";
+  useEffect(() => {
+    if (!waitingForRegrade || query.status !== "success") return;
+    const timer = window.setTimeout(query.reload, 3500);
+    return () => window.clearTimeout(timer);
+  }, [waitingForRegrade, query.status, query.reload]);
+
+  if (query.status === "loading" && !waitingForRegrade) {
     return (
       <div className="page submission-grading-page">
         <LoadingState label="答案と採点結果を読み込んでいます" />
@@ -151,9 +146,6 @@ function SubmissionGradingWorkspaceView({
   const originalPdfUrl = safeSameOriginUrl(
     workspace.originalPdf?.available ? workspace.originalPdf.url : undefined,
   );
-  const [viewerMode, setViewerMode] = useState<ViewerMode>(
-    originalPdfUrl ? "pdf" : "pages",
-  );
   const [resultListMode, setResultListMode] =
     useState<ResultListMode>("all");
   const incorrectCount = useMemo(
@@ -176,12 +168,8 @@ function SubmissionGradingWorkspaceView({
   const selectedResult =
     visibleResults.find((result) => result.resultId === selectedResultId) ||
     visibleResults[0];
-  const gradingReason = selectedResult?.reason
-    ? gradingReasonLabels[selectedResult.reason]
-    : undefined;
-  const gradingExplanation =
-    gradingReason || selectedResult?.explanation ||
-    (selectedResult?.reason === "ai_pilot_proposal" ? undefined : selectedResult?.reason);
+  const gradingExplanation = gradingReasonText(selectedResult?.reason)
+    ?? gradingReasonText(selectedResult?.explanation);
   const confidenceBasisPoints = selectedResult?.confidenceBasisPoints;
   const confidenceLabel = confidenceBasisPoints == null ? undefined
     : selectedResult?.reason === "ai_low_confidence" && confidenceBasisPoints === 5000
@@ -223,7 +211,7 @@ function SubmissionGradingWorkspaceView({
     workspace.submission.state === "finalized" ||
     Boolean(workspace.submission.finalizedAt);
   const archived = workspace.session.state === "archived";
-  const readOnly = finalized || archived;
+  const readOnly = finalized || archived || workspace.submission.state === "grading";
   const unresolvedCount = workspace.unresolvedSnapshot.length;
 
   useEffect(() => {
@@ -259,10 +247,6 @@ function SubmissionGradingWorkspaceView({
     // Page selection intentionally follows a newly selected result revision.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedResult?.resultId, selectedResult?.sourceResultRevision]);
-
-  useEffect(() => {
-    if (!originalPdfUrl && viewerMode === "pdf") setViewerMode("pages");
-  }, [originalPdfUrl, viewerMode]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -308,10 +292,12 @@ function SubmissionGradingWorkspaceView({
     return () => window.clearTimeout(timer);
   }, [dirty, draft, readOnly, saving, selectedResult]);
 
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+
   function chooseResult(result: SubmissionGradingResult) {
-    if (result.resultId === selectedResult?.resultId) return;
     if (dirty || saving) return;
     setSelectedResultId(result.resultId);
+    focusReviewDetail(editorHeading);
   }
 
   function changeResultListMode(next: ResultListMode) {
@@ -364,8 +350,6 @@ function SubmissionGradingWorkspaceView({
       // missing value as "keep the previous correction" and an empty string as
       // an explicit correction to a blank answer.
       transcriptionCorrection: draftToSave.transcription,
-      reasonCode: draftToSave.reasonCode,
-      note: draftToSave.note,
     };
     const signature = JSON.stringify(body);
     if (editAttemptRef.current?.signature !== signature) {
@@ -458,23 +442,14 @@ function SubmissionGradingWorkspaceView({
     }
   }
 
-  const selectedPage =
-    sortedPages.find((page) => page.pageNumber === selectedPageNumber) ||
-    sortedPages[0];
   const pdfPageUrl = originalPdfUrl
     ? `${originalPdfUrl}#page=${selectedPageNumber}&zoom=page-width`
     : undefined;
   const possiblePoints = workspace.gradingRun?.possiblePointsMilli ?? 0;
   const earnedPoints = workspace.gradingRun?.earnedPointsMilli ?? 0;
-  const noOriginalEvidence =
-    !originalPdfUrl &&
-    (workspace.submission.scanPayloadState === "scan_deleted" ||
-      sortedPages.every((page) => !page.available));
-
   return (
     <div className="page submission-grading-page">
       <PageHeader
-        eyebrow="答案別採点"
         title={workspace.test.title}
         description={[
           formatDate(workspace.session.testDate),
@@ -485,23 +460,10 @@ function SubmissionGradingWorkspaceView({
         ]
           .filter((value) => value && value !== "—")
           .join("・")}
-        backAction={
-          <Link
-            className="back-link"
-            to={`/sessions/${encodeURIComponent(workspace.session.id)}`}
-          >
-            <Icon name="arrowLeft" size={17} />
-            テスト実施へ戻る
-          </Link>
-        }
+        backAction={<WorkflowBackLink fallbackHref="/review" />}
         actions={
           <>
             <StatusBadge status={workspace.submission.state} />
-            <DeleteSubmissionButton id={workspace.submission.id}
-              target={[workspace.test.title, workspace.student?.displayName, workspace.submission.fileName].filter(Boolean).join("・")}
-              disabled={saving || dirty || bulkWorking}
-              revision={workspace.submission.revision}
-              onDeleted={() => navigate(`/sessions/${encodeURIComponent(workspace.session.id)}`, { replace: true })} />
             <Button
               variant="secondary"
               leadingIcon="check"
@@ -515,11 +477,24 @@ function SubmissionGradingWorkspaceView({
             >
               未確認{unresolvedCount}問を一括確認
             </Button>
+            {!archived && workspace.submission.scanPayloadState === "scan_available" && (
+              <RegradeSubmissionAction
+                submissionId={workspace.submission.id} revision={workspace.submission.revision} size="medium"
+                disabled={workspace.submission.state === "grading" || saving || dirty || bulkWorking} onQueued={reload}
+              />
+            )}
+            <DeleteSubmissionButton size="medium" id={workspace.submission.id}
+              target={[workspace.test.title, workspace.student?.displayName, workspace.submission.fileName].filter(Boolean).join("・")}
+              disabled={saving || dirty || bulkWorking} revision={workspace.submission.revision}
+              onDeleted={() => navigate(`/sessions/${encodeURIComponent(workspace.session.id)}`, { replace: true })}
+            />
           </>
         }
       />
 
-      {readOnly ? (
+      {workspace.submission.state === "grading" ? (
+        <InlineAlert tone="info" title="再採点中です">完了すると新しい採点結果が表示されます。</InlineAlert>
+      ) : readOnly ? (
         <InlineAlert tone="info" title="この答案は読み取り専用です">
           <p>
             {archived
@@ -528,16 +503,16 @@ function SubmissionGradingWorkspaceView({
           </p>
         </InlineAlert>
       ) : null}
-      {noOriginalEvidence ? (
-        <InlineAlert tone="warning" title="答案画像の保存期間が終了しています">
-          <p>
-            原本PDFとページ画像は表示できません。採点結果と記録済みの読み取り内容は引き続き確認できます。
-            {workspace.submission.scanDeletedAt
-              ? ` 削除日時: ${formatDateTime(workspace.submission.scanDeletedAt)}`
-              : ""}
-          </p>
+      {workspace.submission.lastRegradeErrorCode && (
+        <InlineAlert tone="warning" title="再採点が完了しませんでした">
+          {workspace.submission.lastRegradeErrorCode === "ai_pricing_snapshot_missing"
+            ? "AIモデルの料金を取得できませんでした。時間をおいて「全問を再採点」を押してください。"
+            : workspace.submission.lastRegradeErrorCode.includes("budget")
+              ? "AIの利用上限を確認してから、もう一度お試しください。"
+              : "処理状況を確認してから、もう一度お試しください。"}
+          現在は前回の採点結果を表示しています。
         </InlineAlert>
-      ) : null}
+      )}
       {bulkReport ? (
         <InlineAlert
           tone={bulkReport.stale > 0 ? "warning" : "success"}
@@ -588,9 +563,6 @@ function SubmissionGradingWorkspaceView({
           <span>テスト</span>
           <strong>
             {workspace.test.title}
-            {workspace.test.templateVersionNumber
-              ? ` 第${workspace.test.templateVersionNumber}版`
-              : ""}
           </strong>
           <small>
             {[workspace.test.category, workspace.test.course]
@@ -616,32 +588,9 @@ function SubmissionGradingWorkspaceView({
                   : "答案全体を表示します"}
               </p>
             </div>
-            <div
-              className="viewer-mode-switch"
-              role="group"
-              aria-label="答案の表示方法"
-            >
-              <button
-                type="button"
-                className={viewerMode === "pdf" ? "is-active" : ""}
-                aria-pressed={viewerMode === "pdf"}
-                disabled={!originalPdfUrl}
-                onClick={() => setViewerMode("pdf")}
-              >
-                PDF
-              </button>
-              <button
-                type="button"
-                className={viewerMode === "pages" ? "is-active" : ""}
-                aria-pressed={viewerMode === "pages"}
-                onClick={() => setViewerMode("pages")}
-              >
-                ページ画像
-              </button>
-            </div>
           </header>
 
-          {viewerMode === "pdf" && pdfPageUrl ? (
+          {pdfPageUrl ? (
             <div className="submission-pdf-viewer">
               <iframe
                 src={pdfPageUrl}
@@ -649,16 +598,12 @@ function SubmissionGradingWorkspaceView({
                 loading="lazy"
                 referrerPolicy="no-referrer"
               />
-              <small>
-                PDFが表示されない場合は「ページ画像」に切り替えてください。
-              </small>
             </div>
           ) : (
-            <PageImageViewer
-              pages={sortedPages}
-              selectedPageNumber={selectedPage?.pageNumber || 1}
-              onSelectPage={setSelectedPageNumber}
-            />
+            <EmptyState title={workspace.submission.scanPayloadState === "scan_deleted"
+              ? "答案PDFの保存期間が終了しました" : "答案PDFを表示できません"}
+              description={workspace.submission.scanDeletedAt
+                ? `削除日時：${formatDateTime(workspace.submission.scanDeletedAt)}` : "設問ごとの採点結果は引き続き確認できます。"} />
           )}
         </Card>
 
@@ -746,7 +691,7 @@ function SubmissionGradingWorkspaceView({
               <header>
                 <div>
                   <Badge tone="neutral">{selectedResult.displayLabel}</Badge>
-                  <h2>{selectedResult.questionText}</h2>
+                  <h2 ref={editorHeading} tabIndex={-1} className="selected-question-heading">{selectedResult.questionText}</h2>
                   <p>
                     正解: {selectedResult.expectedAnswers.join("・") || "採点基準を参照"}
                   </p>
@@ -896,51 +841,6 @@ function SubmissionGradingWorkspaceView({
                     <option value="unreadable">判読困難</option>
                   </select>
                 </Field>
-                <Field
-                  label="変更・確認理由"
-                  htmlFor={`grading-reason-${selectedResult.resultId}`}
-                  required
-                >
-                  <select
-                    id={`grading-reason-${selectedResult.resultId}`}
-                    value={draft.reasonCode}
-                    disabled={readOnly}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        reasonCode: event.target.value,
-                      }))
-                    }
-                    required
-                  >
-                    <option value="teacher_judgment">先生が採点を確認</option>
-                    <option value="accepted_equivalent">別表記を正解と判断</option>
-                    <option value="transcription_corrected">読み取りを修正</option>
-                    {!workspace.test.correctnessOnly && <option value="partial_credit">部分点</option>}
-                    <option value="rubric_corrected">採点基準を修正</option>
-                    <option value="scan_crop_issue">画像・読み取りの問題</option>
-                    <option value="other">その他</option>
-                  </select>
-                </Field>
-                <Field
-                  label="メモ"
-                  htmlFor={`grading-note-${selectedResult.resultId}`}
-                  required={draft.reasonCode === "other"}
-                >
-                  <textarea
-                    id={`grading-note-${selectedResult.resultId}`}
-                    rows={2}
-                    value={draft.note}
-                    disabled={readOnly}
-                    required={draft.reasonCode === "other"}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        note: event.target.value,
-                      }))
-                    }
-                  />
-                </Field>
                 <div className="submission-editor-actions" aria-live="polite">
                   {saving ? (
                     <Badge tone="neutral">保存しています…</Badge>
@@ -1011,115 +911,6 @@ function SubmissionGradingWorkspaceView({
   );
 }
 
-function PageImageViewer({
-  pages,
-  selectedPageNumber,
-  onSelectPage,
-}: {
-  pages: SubmissionGradingWorkspace["pages"];
-  selectedPageNumber: number;
-  onSelectPage: (pageNumber: number) => void;
-}) {
-  const selectedIndex = Math.max(
-    0,
-    pages.findIndex((page) => page.pageNumber === selectedPageNumber),
-  );
-  const selectedPage = pages[selectedIndex];
-  const selectedContentUrl = safeSameOriginUrl(selectedPage?.contentUrl);
-
-  if (!pages.length) {
-    return (
-      <EmptyState
-        icon="file"
-        title="答案ページを表示できません"
-        description="画像の保存期間が終了しているか、ページ情報がありません。"
-      />
-    );
-  }
-
-  return (
-    <div className="submission-page-viewer">
-      <div className="submission-page-viewer__toolbar">
-        <Button
-          type="button"
-          variant="quiet"
-          size="small"
-          disabled={selectedIndex <= 0}
-          onClick={() => {
-            const previous = pages[selectedIndex - 1];
-            if (previous) onSelectPage(previous.pageNumber);
-          }}
-        >
-          前のページ
-        </Button>
-        <strong>
-          {selectedPage?.pageNumber || 1} / {pages.length}ページ
-        </strong>
-        <Button
-          type="button"
-          variant="quiet"
-          size="small"
-          disabled={selectedIndex >= pages.length - 1}
-          onClick={() => {
-            const next = pages[selectedIndex + 1];
-            if (next) onSelectPage(next.pageNumber);
-          }}
-        >
-          次のページ
-        </Button>
-      </div>
-      <div className="submission-page-viewer__canvas">
-        {selectedPage?.available && selectedContentUrl ? (
-          <img
-            key={selectedContentUrl}
-            src={selectedContentUrl}
-            alt={`答案の${selectedPage.pageNumber}ページ目`}
-            loading="lazy"
-            decoding="async"
-          />
-        ) : (
-          <div className="submission-page-viewer__unavailable">
-            <Icon name="file" size={30} />
-            <strong>このページの画像は表示できません</strong>
-            <span>保存期間が終了していても、採点結果は確認できます。</span>
-          </div>
-        )}
-      </div>
-      <div className="submission-page-thumbnails" aria-label="答案ページ">
-        {pages.map((page) => {
-          const thumbnailUrl = safeSameOriginUrl(page.thumbnailUrl);
-          return (
-            <button
-              type="button"
-              key={page.id}
-              className={
-                page.pageNumber === selectedPage?.pageNumber ? "is-selected" : ""
-              }
-              aria-label={`${page.pageNumber}ページ目を表示`}
-              aria-pressed={page.pageNumber === selectedPage?.pageNumber}
-              onClick={() => onSelectPage(page.pageNumber)}
-            >
-              {page.available && thumbnailUrl ? (
-                <img
-                  src={thumbnailUrl}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                />
-              ) : (
-                <span aria-hidden="true">
-                  <Icon name="file" size={18} />
-                </span>
-              )}
-              <small>{page.pageNumber}</small>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function safeSameOriginUrl(value?: string | null) {
   if (!value) return undefined;
   try {
@@ -1148,8 +939,6 @@ function draftFromResult(result?: SubmissionGradingResult): EditDraft {
     pointsMilli: result?.awardedPointsMilli || 0,
     outcome: result?.outcome || "incorrect",
     transcription: result?.transcription || "",
-    reasonCode: "teacher_judgment",
-    note: "",
   };
 }
 
@@ -1157,9 +946,7 @@ function sameDraft(left: EditDraft, right: EditDraft) {
   return (
     left.pointsMilli === right.pointsMilli &&
     left.outcome === right.outcome &&
-    left.transcription === right.transcription &&
-    left.reasonCode === right.reasonCode &&
-    left.note === right.note
+    left.transcription === right.transcription
   );
 }
 
@@ -1198,9 +985,6 @@ function validateDraft(
   }
   if (draft.outcome === "blank" && draft.transcription.trim()) {
     return "無解答にする場合は読み取り結果を空欄にしてください。";
-  }
-  if (draft.reasonCode === "other" && !draft.note.trim()) {
-    return "「その他」を選んだ場合はメモを入力してください。";
   }
   return undefined;
 }

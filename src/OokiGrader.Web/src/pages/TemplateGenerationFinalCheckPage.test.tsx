@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import { BrowserRouter, Route, Routes } from "../router";
@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   updateUnit: vi.fn<() => Promise<TemplateGenerationBatch>>(),
   updateStepSet: vi.fn<() => Promise<void>>(),
   confirmBatch: vi.fn<() => Promise<TemplateGenerationBatch>>(),
+  regenerateBatch: vi.fn<() => Promise<TemplateGenerationBatch>>(),
 }));
 
 vi.mock("../hooks/useApiQuery", () => ({
@@ -33,6 +34,7 @@ vi.mock("../lib/templateGeneration", async (importOriginal) => {
       updateUnit: state.updateUnit,
       updateStepSet: state.updateStepSet,
       confirmBatch: state.confirmBatch,
+      regenerateBatch: state.regenerateBatch,
     },
   };
 });
@@ -58,6 +60,26 @@ afterEach(() => {
 });
 
 describe("TemplateGenerationFinalCheckPage", () => {
+  it("reads all pages again only after the teacher confirms replacing the draft", async () => {
+    state.regenerateBatch.mockResolvedValue(makeOtherBatch());
+    renderPage();
+    const open = screen.getByRole("button", { name: "全ページを読み直す" });
+    expect(open).toHaveAccessibleDescription("AIを使用します");
+    fireEvent.click(open);
+    let dialog = screen.getByRole("dialog", { name: "全ページを読み直す" });
+    expect(within(dialog).getByText(/模範解答・配点/)).toBeVisible();
+    const cancel = within(dialog).getByRole("button", { name: "戻る" });
+    expect(cancel).not.toHaveAccessibleDescription("AIを使用します");
+    fireEvent.click(cancel);
+    expect(state.regenerateBatch).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    dialog = screen.getByRole("dialog", { name: "全ページを読み直す" });
+    const confirm = within(dialog).getByRole("button", { name: "全ページを読み直す" });
+    expect(confirm).toHaveAccessibleDescription("AIを使用します");
+    fireEvent.click(confirm);
+    await waitFor(() => expect(state.regenerateBatch).toHaveBeenCalledExactlyOnceWith("batch-1", 4));
+  });
+
   it("offers a retry route when the server rejects a generated draft", async () => {
     const batch = makeOtherBatch();
     batch.finalCheckReady = true;

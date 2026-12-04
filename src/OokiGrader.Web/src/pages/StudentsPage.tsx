@@ -4,6 +4,7 @@ import { useSession } from "../auth/SessionContext";
 import { Icon } from "../components/Icon";
 import {
   ActiveFilterSummary,
+  FilterDisclosure,
   facetSuggestions,
   FilterTextInput,
   ListPagination,
@@ -149,7 +150,6 @@ export function StudentsPage() {
   return (
     <div className="page">
       <PageHeader
-        eyebrow="生徒台帳"
         title="生徒"
         description="氏名・カナ・生徒番号・別名から検索できます。"
         actions={
@@ -184,12 +184,7 @@ export function StudentsPage() {
             placeholder="生徒番号・氏名・カナ・別名で検索"
             label="生徒を検索"
           />
-          <ListSortControls
-            value={list.sort}
-            options={STUDENT_SORTS}
-            defaultValue="studentNumber"
-            onChange={(value) => list.updateParam("sort", value)}
-          />
+
           {students.data ? (
             <span className="result-count">
               約{students.data.totalApproximate ?? students.data.items.length}名
@@ -197,37 +192,45 @@ export function StudentsPage() {
           ) : null}
         </div>
 
-        <div className="list-filter-panel" aria-label="生徒の絞り込み">
-          <label className="filter-field">
-            <span>在籍状態</span>
-            <select
-              value={activeFilter}
-              onChange={(event) => list.updateParam("status", event.target.value)}
-            >
-              <option value="active">在籍中</option>
-              <option value="inactive">在籍終了</option>
-              <option value="all">すべて</option>
-            </select>
-          </label>
-          <FilterTextInput
-            label="クラス"
-            value={classFilter}
-            suggestions={classes}
-            onCommit={(value) => list.updateParam("class", value)}
+        <FilterDisclosure count={activeFilters.length} label="絞り込み・並び替え">
+          <div className="list-filter-panel" aria-label="生徒の絞り込み">
+            <label className="filter-field">
+              <span>在籍状態</span>
+              <select
+                value={activeFilter}
+                onChange={(event) => list.updateParam("status", event.target.value)}
+              >
+                <option value="active">在籍中</option>
+                <option value="inactive">在籍終了</option>
+                <option value="all">すべて</option>
+              </select>
+            </label>
+            <FilterTextInput
+              label="クラス"
+              value={classFilter}
+              suggestions={classes}
+              onCommit={(value) => list.updateParam("class", value)}
+            />
+            <FilterTextInput
+              label="コース"
+              value={courseFilter}
+              suggestions={courses}
+              onCommit={(value) => list.updateParam("course", value)}
+            />
+            <FilterTextInput
+              label="学年"
+              value={gradeFilter}
+              suggestions={grades}
+              onCommit={(value) => list.updateParam("grade", value)}
+            />
+          </div>
+          <ListSortControls
+            value={list.sort}
+            options={STUDENT_SORTS}
+            defaultValue="studentNumber"
+            onChange={(value) => list.updateParam("sort", value)}
           />
-          <FilterTextInput
-            label="コース"
-            value={courseFilter}
-            suggestions={courses}
-            onCommit={(value) => list.updateParam("course", value)}
-          />
-          <FilterTextInput
-            label="学年"
-            value={gradeFilter}
-            suggestions={grades}
-            onCommit={(value) => list.updateParam("grade", value)}
-          />
-        </div>
+        </FilterDisclosure>
         <ActiveFilterSummary
           filters={activeFilters}
           onClear={() => list.clearFilters(STUDENT_FILTER_KEYS, { status: "all" })}
@@ -260,7 +263,7 @@ export function StudentsPage() {
                     student.active ??
                     student.enrollmentStatus !== "inactive";
                   return (
-                    <tr key={student.id}>
+                    <tr className="linked-table-row" key={student.id}>
                       <td className="tabular">{student.studentNumber}</td>
                       <td>
                         <Link
@@ -292,6 +295,7 @@ export function StudentsPage() {
                       <td>{formatDate(student.lastFinalizedTestDate)}</td>
                       <td className="table-action">
                         <Link
+                          className="linked-table-row__link"
                           aria-label={`${student.displayName}の詳細を開く`}
                           to={`/students/${encodeURIComponent(student.id)}`}
                         >

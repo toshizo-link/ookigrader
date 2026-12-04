@@ -17,6 +17,7 @@ namespace OokiGrader.Host.Jobs;
 
 public sealed record AiBatchJobWorkerOptions
 {
+    public bool FinishSubmittedOnly { get; set; }
     public TimeSpan WorkerPollInterval { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromMinutes(15);
     public int AggregationRequestCount { get; init; } = 20;
@@ -292,6 +293,15 @@ public sealed partial class AiBatchJobWorker : BackgroundService
                     && item.CompatibilityKey == payload.CompatibilityKey)
                 .OrderBy(item => item.CreatedAt)
                 .ThenBy(item => item.Id);
+            if (_options.FinishSubmittedOnly)
+            {
+                var undispatched = await readyRequests.Include(item => item.AiRequest).ToListAsync(token);
+                FailUndispatchedRequests(db, undispatched, now, "gemini_batch_retired");
+                CompleteJob(job, now);
+                await db.SaveChangesAsync(token);
+                await transaction.CommitAsync(token);
+                return;
+            }
             var headers = await readyRequests
                 .Select(item => new { item.Id, item.CreatedAt, item.ProviderRequestBytes })
                 .Take(_options.MaximumRequestsPerBatch)
@@ -781,6 +791,21 @@ public sealed partial class AiBatchJobWorker : BackgroundService
             // A request with a previous model snapshot may be read to finish
             // an already submitted remote batch. Before the first create call,
             // however, an update must never start a new call to the old model.
+            if (_options.FinishSubmittedOnly)
+            {
+                if (batch.State is "prepared" or "uploading" && batch.ProviderBatchName is null)
+                {
+                    FailUndispatchedRequests(db, batch.Requests, now, "gemini_batch_retired");
+                    batch.State = "failed";
+                    batch.ErrorCode = "gemini_batch_retired";
+                    batch.CompletedAt = now;
+                    batch.UpdatedAt = now;
+                    ScheduleCleanup(db, batch, now, job.CorrelationId);
+                }
+                CompleteJob(job, now);
+                await db.SaveChangesAsync(token);
+                return null;
+            }
             ValidateBatchConfiguration(batch);
             var ordered = batch.Requests
                 .OrderBy(item => item.Ordinal)
@@ -1663,7 +1688,7 @@ public sealed partial class AiBatchJobWorker : BackgroundService
             return true;
         }
 
-        if (failedRequest.AttemptNumber >= _options.MaximumRequestAttempts)
+        if (_options.FinishSubmittedOnly || failedRequest.AttemptNumber >= _options.MaximumRequestAttempts)
         {
             FinalizeFailedReservation(
                 db,
@@ -1671,7 +1696,7 @@ public sealed partial class AiBatchJobWorker : BackgroundService
                 now,
                 possibleProviderCharge);
             failedRequest.State = "failed";
-            failedRequest.ErrorCode = "gemini_batch_retry_exhausted";
+            failedRequest.ErrorCode = _options.FinishSubmittedOnly ? "gemini_batch_retired" : "gemini_batch_retry_exhausted";
             failedRequest.SafeErrorDetail = failureCode;
             failedRequest.CompletedAt ??= now;
             failedRequest.UpdatedAt = now;

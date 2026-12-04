@@ -1,3 +1,7 @@
+import { gradingReasonText } from "../lib/gradingReason";
+import { RegradeSubmissionAction } from "../components/RegenerationActions";
+import { ActionMenu } from "../components/ActionMenu";
+import { WorkflowBackLink } from "../components/WorkflowBackLink";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "../router";
 import { DeleteSubmissionButton } from "../components/DeleteRecordButton";
@@ -58,8 +62,6 @@ export function ResultDetailPage() {
   const [exportWorking, setExportWorking] = useState(false);
   const [exportError, setExportError] = useState<string>();
   const [reopenOpen, setReopenOpen] = useState(false);
-  const [reopenReason, setReopenReason] = useState("teacher_judgment");
-  const [reopenNote, setReopenNote] = useState("");
   const [reopenWorking, setReopenWorking] = useState(false);
   const [reopenError, setReopenError] = useState<string>();
   const [assignmentOpen, setAssignmentOpen] = useState(false);
@@ -144,14 +146,12 @@ export function ResultDetailPage() {
       await api.post(
         `/submissions/${encodeURIComponent(submissionId)}:reopen`,
         {
-          reasonCode: reopenReason,
-          note: reopenNote,
           sourceRevision: result.data?.resultRevision,
         },
         { idempotencyKey: newIdempotencyKey() },
       );
       setReopenOpen(false);
-      navigate(`/submissions/${encodeURIComponent(submissionId)}/grading`);
+      navigate(`/submissions/${encodeURIComponent(submissionId)}/grading`, { replace: true });
     } catch (reason) {
       setReopenError(
         reason instanceof Error
@@ -222,41 +222,9 @@ export function ResultDetailPage() {
             ? `${student.displayName}さんの結果`
             : `${student.displayName}の結果`
         }
-        description={`採点基準 第${data.templateVersionNumber || "—"}版　採点結果 第${data.resultRevision}版`}
-        backAction={
-          <Link className="back-link" to="/reports">
-            <Icon name="arrowLeft" size={17} />
-            採点結果一覧へ
-          </Link>
-        }
+        backAction={<WorkflowBackLink fallbackHref="/reports" />}
         actions={
           <>
-            {canCorrect ? (
-              <>
-                <DeleteSubmissionButton id={submissionId} target={`${data.testTitle}・${student.displayName}`}
-                  revision={data.submissionRevision} onDeleted={() => navigate("/reports", { replace: true })} />
-                <Link
-                  className="button button--secondary button--medium"
-                  to={`/submissions/${encodeURIComponent(submissionId)}/grading`}
-                >
-                  <Icon name="file" size={18} />
-                  <span>答案全体を見る</span>
-                </Link>
-                <Button
-                  variant="secondary"
-                  onClick={() => setAssignmentOpen(true)}
-                >
-                  答案の生徒を変更
-                </Button>
-                <Button
-                  variant="secondary"
-                  leadingIcon="edit"
-                  onClick={() => setReopenOpen(true)}
-                >
-                  採点を修正
-                </Button>
-              </>
-            ) : null}
             <Button
               leadingIcon="download"
               onClick={() => setExportOpen(true)}
@@ -274,6 +242,31 @@ export function ResultDetailPage() {
             >
               結果PDF
             </Button>
+            {canCorrect && (
+              <Button variant="secondary" leadingIcon="edit" onClick={() => setReopenOpen(true)}>
+                採点を修正
+              </Button>
+            )}
+            {canCorrect && (
+              <ActionMenu label="採点結果の操作">
+                <Button variant="quiet" onClick={() => setAssignmentOpen(true)}>
+                  答案の生徒を変更
+                </Button>
+                {data.scanAvailable && data.submissionRevision !== undefined && (
+                  <RegradeSubmissionAction
+                    submissionId={submissionId}
+                    revision={data.submissionRevision}
+                    onQueued={() => navigate(`/submissions/${encodeURIComponent(submissionId)}/grading`, { replace: true })}
+                  />
+                )}
+                <DeleteSubmissionButton
+                  id={submissionId}
+                  target={`${data.testTitle}・${student.displayName}`}
+                  revision={data.submissionRevision}
+                  onDeleted={() => navigate("/reports", { replace: true })}
+                />
+              </ActionMenu>
+            )}
           </>
         }
       />
@@ -344,9 +337,15 @@ export function ResultDetailPage() {
         <div className="card__header">
           <div>
             <h2>問題ごとの結果</h2>
-            <p>答案画像がなくても、問題文と読み取り結果は保持されます。</p>
           </div>
-          <Badge tone="neutral">{data.questions.length}問</Badge>
+          <div className="button-row">
+            <Badge tone="neutral">{data.questions.length}問</Badge>
+            {canCorrect && (
+              <Link className="button button--secondary button--small" to={`/submissions/${encodeURIComponent(submissionId)}/grading`}>
+                <Icon name="file" size={16} /> 答案全体を見る
+              </Link>
+            )}
+          </div>
         </div>
         {data.questions.length ? (
           <div className="result-question-list">
@@ -434,7 +433,6 @@ export function ResultDetailPage() {
           <div className="export-progress" role="status">
             <span className="spinner spinner--large" />
             <h3>結果PDFを作成しています</h3>
-            <p>この画面を閉じても処理は続きます。</p>
             <StatusBadge status={exportStatus.state} />
           </div>
         ) : exportStatus?.state === "verified" ? (
@@ -455,14 +453,6 @@ export function ResultDetailPage() {
                 <Icon name="check" size={17} />
                 {data.correctnessOnly ? "正解数・正答率・問題文・解答・正誤" : "合計点・得点率・問題文・解答・配点"}
               </li>
-              <li>
-                <Icon name="check" size={17} />
-                現在の訂正済み採点結果
-              </li>
-              <li className="is-excluded">
-                <Icon name="close" size={17} />
-                内部の確信度・職員向けメモ
-              </li>
             </ul>
           </>
         )}
@@ -472,7 +462,6 @@ export function ResultDetailPage() {
         open={assignmentOpen}
         onClose={() => !assignmentWorking && setAssignmentOpen(false)}
         title="答案の生徒を変更"
-        description="確定済みの得点は維持され、変更前後の生徒IDと理由が変更履歴に残ります。"
         size="small"
       >
         <form onSubmit={reassignStudent}>
@@ -576,7 +565,7 @@ export function ResultDetailPage() {
         open={reopenOpen}
         onClose={() => !reopenWorking && setReopenOpen(false)}
         title="確定済みの答案を開き直す"
-        description="変更理由は変更履歴に記録され、以前の結果も残ります。"
+        description="採点を修正した後、もう一度確定してください。"
         size="small"
       >
         <form onSubmit={reopen}>
@@ -585,32 +574,6 @@ export function ResultDetailPage() {
               <p>{reopenError}</p>
             </InlineAlert>
           ) : null}
-          <Field label="理由" htmlFor="reopen-reason" required>
-            <select
-              id="reopen-reason"
-              value={reopenReason}
-              onChange={(event) => setReopenReason(event.target.value)}
-            >
-              <option value="accepted_equivalent">別表記の見直し</option>
-              <option value="transcription_corrected">読み取りの修正</option>
-              <option value="rubric_corrected">採点基準の確認</option>
-              <option value="teacher_judgment">先生の判断</option>
-              <option value="other">その他</option>
-            </select>
-          </Field>
-          <Field
-            label="メモ"
-            htmlFor="reopen-note"
-            required={reopenReason === "other"}
-          >
-            <textarea
-              id="reopen-note"
-              rows={3}
-              value={reopenNote}
-              onChange={(event) => setReopenNote(event.target.value)}
-              required={reopenReason === "other"}
-            />
-          </Field>
           <div className="form-actions">
             <Button
               type="button"
@@ -621,10 +584,7 @@ export function ResultDetailPage() {
             </Button>
             <Button
               type="submit"
-              disabled={
-                reopenWorking ||
-                (reopenReason === "other" && !reopenNote.trim())
-              }
+              disabled={reopenWorking}
             >
               {reopenWorking ? "開き直しています…" : "開き直して採点へ"}
             </Button>
@@ -644,6 +604,7 @@ function ResultQuestionRow({
   scanAvailable: boolean;
   correctnessOnly?: boolean;
 }) {
+  const reason = gradingReasonText(question.reason);
   return (
     <article className="result-question">
       <header>
@@ -669,22 +630,16 @@ function ResultQuestionRow({
         <div>
           <span>読み取った解答</span>
           <strong>{question.transcription || "（無解答）"}</strong>
-          {question.overridden ? <Badge tone="accent">先生が訂正</Badge> : null}
-          {question.kanjiRuleOutcome ? (
-            <Badge tone="warning">漢字ルール適用</Badge>
+          {question.kanjiRequired ? (
+            <Badge tone="neutral">漢字必須</Badge>
           ) : null}
         </div>
         {scanAvailable && question.cropAvailable && question.cropUrl ? (
           <img src={question.cropUrl} alt={`${question.displayLabel}の答案画像`} />
-        ) : (
-          <span className="crop-unavailable">
-            <Icon name="file" size={17} />
-            画像なし
-          </span>
-        )}
+        ) : null}
       </div>
-      {question.reason ? (
-        <p className="result-question__reason">{question.reason}</p>
+      {reason ? (
+        <p className="result-question__reason">{reason}</p>
       ) : null}
     </article>
   );

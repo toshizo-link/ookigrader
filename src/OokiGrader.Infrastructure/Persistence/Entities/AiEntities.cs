@@ -258,6 +258,8 @@ public sealed class PricingSnapshotEntity
     public long InputUsdMicrosPerMillionTokens { get; set; }
     public long OutputUsdMicrosPerMillionTokens { get; set; }
     public long ThinkingUsdMicrosPerMillionTokens { get; set; }
+    // Null for older snapshots. Zero means the catalog offered no verified native PDF limit.
+    public int? NativePdfContextTokens { get; set; }
     public string SourceUrl { get; set; } = string.Empty;
     public DateTimeOffset EffectiveAt { get; set; }
     public DateTimeOffset CapturedAt { get; set; }

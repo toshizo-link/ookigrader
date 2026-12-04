@@ -89,8 +89,14 @@ public sealed class AiAdminConnectionEndpointsTests
         await application.WithDatabaseAsync(async db =>
         {
             var profile = await db.AiTaskProfiles.FirstAsync();
-            var now = DateTimeOffset.UtcNow;
-            foreach (var actual in new string?[] { "gemini-3.5-flash-lite", null })
+            var now = AiAdminTestApplication.UtcNow;
+            foreach (var (provider, actual, measuredAt) in new (string, string?, DateTimeOffset)[]
+            {
+                (AiProviders.GeminiDirect, "gemini-3.5-flash-lite", now),
+                (AiProviders.GeminiDirect, null, now.AddDays(-29).UtcDateTime.Date),
+                (AiProviders.OpenRouter, GeminiModel, now),
+                (AiProviders.GeminiDirect, null, now.AddDays(-30)),
+            })
             {
                 var requestId = UlidId.New(now);
                 db.AiRequests.Add(new AiRequestEntity
@@ -103,9 +109,9 @@ public sealed class AiAdminConnectionEndpointsTests
                 db.AiUsage.Add(new AiUsageEntity
                 {
                     Id = UlidId.New(now), AiRequestId = requestId,
-                    RequestedProvider = AiProviders.GeminiDirect, RequestedModel = GeminiModel,
+                    RequestedProvider = provider, RequestedModel = GeminiModel,
                     ActualModel = actual, TotalTokens = 100, EstimatedUsdMicros = 20,
-                    EstimatedJpyMicros = 3000, MeasuredAt = now,
+                    EstimatedJpyMicros = 3000, MeasuredAt = measuredAt,
                 });
             }
             await db.SaveChangesAsync();
@@ -113,13 +119,19 @@ public sealed class AiAdminConnectionEndpointsTests
         var response = await application.GetAsync("/api/v1/admin/usage");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var doc = await ReadJsonAsync(response);
-        Assert.Equal(2, doc.RootElement.GetProperty("requestCount").GetInt32());
-        Assert.Equal(40, doc.RootElement.GetProperty("estimatedUsdMicros").GetInt64());
+        Assert.Equal("2026-07-08", doc.RootElement.GetProperty("from").GetString());
+        Assert.Equal("2026-08-06", doc.RootElement.GetProperty("to").GetString());
+        Assert.Equal(3, doc.RootElement.GetProperty("requestCount").GetInt32());
+        Assert.Equal(60, doc.RootElement.GetProperty("estimatedUsdMicros").GetInt64());
         var groups = doc.RootElement.GetProperty("byModel").EnumerateArray().ToArray();
-        Assert.Equal(2, groups.Length);
+        Assert.Equal(3, groups.Length);
         Assert.Contains(groups, group => group.GetProperty("model").GetString() == "gemini-3.5-flash-lite"
             && group.GetProperty("requestCount").GetInt32() == 1);
         Assert.Contains(groups, group => group.GetProperty("model").GetString() == GeminiModel
+            && group.GetProperty("provider").GetString() == AiProviders.GeminiDirect
+            && group.GetProperty("requestCount").GetInt32() == 1);
+        Assert.Contains(groups, group => group.GetProperty("model").GetString() == GeminiModel
+            && group.GetProperty("provider").GetString() == AiProviders.OpenRouter
             && group.GetProperty("requestCount").GetInt32() == 1);
     }
 
@@ -1458,7 +1470,7 @@ public sealed class AiAdminConnectionEndpointsTests
 
     private sealed class AiAdminTestApplication : IAsyncDisposable
     {
-        private static readonly DateTimeOffset UtcNow = new(
+        public static readonly DateTimeOffset UtcNow = new(
             2026,
             8,
             6,

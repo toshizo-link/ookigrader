@@ -55,6 +55,43 @@ public sealed partial class AiBatchJobWorkerTests
             item => item.Type == AiInitialGradingJobWorker.JobType);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RouterOnlyUpgradeFinishesOnlyPreviouslySubmittedBatches(int completedSteps)
+    {
+        await using var fixture = await BatchFixture.CreateAsync();
+        await fixture.StageAsync();
+        for (var i = 0; i < completedSteps; i++)
+        {
+            Assert.True(await fixture.Worker.ProcessNextAsync());
+        }
+
+        var worker = fixture.RestartWorker(new AiBatchJobWorkerOptions { FinishSubmittedOnly = true });
+        fixture.Time.Advance(TimeSpan.FromMinutes(5));
+        Assert.True(await worker.ProcessNextAsync());
+        if (completedSteps == 2)
+        {
+            Assert.True(await worker.ProcessNextAsync());
+        }
+
+        await using var db = fixture.CreateDbContext();
+        var request = await db.AiRequests.SingleAsync();
+        if (completedSteps == 2)
+        {
+            Assert.Equal("response_ready", request.State);
+            Assert.Equal(1, fixture.Provider.CreateCalls);
+            Assert.Equal(2, fixture.Provider.DeleteCalls);
+            return;
+        }
+        Assert.Equal("failed", request.State);
+        Assert.Equal("gemini_batch_retired", request.ErrorCode);
+        Assert.Equal("released", (await db.AiBudgetReservations.SingleAsync()).State);
+        Assert.Equal(0, fixture.Provider.UploadCalls);
+        Assert.Equal(0, fixture.Provider.CreateCalls);
+    }
+
     [Fact]
     public async Task SubmittedBatchCompletesAfterModelAndActiveProfileSwitch()
     {

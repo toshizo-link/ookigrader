@@ -12,12 +12,14 @@ public static class GeminiBatchServiceCollectionExtensions
     public static IServiceCollection AddGeminiBatchProcessing(
         this IServiceCollection services,
         IConfiguration configuration,
-        bool runWorker = true)
+        bool runWorker = true,
+        bool finishSubmittedOnly = false)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
         services.Configure<AiBatchJobWorkerOptions>(
             configuration.GetSection("Workers:AiBatch"));
+        services.PostConfigure<AiBatchJobWorkerOptions>(options => options.FinishSubmittedOnly = finishSubmittedOnly);
         services.AddHttpClient<IAiBatchProviderClient, GeminiBatchClient>(
                 client =>
                 {

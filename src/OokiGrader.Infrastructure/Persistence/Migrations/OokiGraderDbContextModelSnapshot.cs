@@ -3323,6 +3323,10 @@ namespace OokiGrader.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("model_id");
 
+                    b.Property<int?>("NativePdfContextTokens")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("native_pdf_context_tokens");
+
                     b.Property<long>("OutputUsdMicrosPerMillionTokens")
                         .HasColumnType("INTEGER")
                         .HasColumnName("output_usd_micros_per_million_tokens");
@@ -4646,6 +4650,12 @@ namespace OokiGrader.Infrastructure.Persistence.Migrations
                     b.Property<long?>("PreprocessingCompletedAt")
                         .HasColumnType("INTEGER")
                         .HasColumnName("preprocessing_completed_at");
+
+                    b.Property<string>("PendingRegradeId")
+                        .HasMaxLength(26)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("pending_regrade_id")
+                        .IsFixedLength();
 
                     b.Property<string>("PreprocessingManifestHash")
                         .HasMaxLength(64)

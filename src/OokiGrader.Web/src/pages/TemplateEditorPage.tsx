@@ -1,3 +1,6 @@
+import { focusReviewDetail } from "../lib/focusReviewDetail";
+import { RegenerationAction } from "../components/RegenerationActions";
+import { ActionMenu } from "../components/ActionMenu";
 import {
   useEffect,
   useMemo,
@@ -7,7 +10,6 @@ import {
 } from "react";
 import { Link, useNavigate, useParams } from "../router";
 import { Icon } from "../components/Icon";
-import { GradingModeField, useNewSessionGradingMode } from "../components/GradingModeField";
 import { TemplateMetadataEditor } from "../components/TemplateMetadataEditor";
 import { TemplateSessionMetadata } from "../components/TemplateSessionMetadata";
 import { readableReviewMessage, TemplateValidationIssues } from "../components/TemplateValidationIssues";
@@ -564,6 +566,7 @@ export function TemplateEditorPage() {
   const [criteriaOpen, setCriteriaOpen] = useState(false);
   const [savedCriteria, setSavedCriteria] = useState<PassCriteria>();
   const [editorLoadGeneration, setEditorLoadGeneration] = useState(0);
+  const propertiesRef = useRef<HTMLElement>(null);
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<TemplateQuestion>();
   const [selectedSourceId, setSelectedSourceId] = useState("");
@@ -574,7 +577,7 @@ export function TemplateEditorPage() {
   const [validating, setValidating] = useState(false);
   const [showAllQuestions, setShowAllQuestions] = useState(true);
   const [receptionOpen, setReceptionOpen] = useState(false);
-  const { gradingMode, setGradingMode, batchAvailability } = useNewSessionGradingMode(receptionOpen);
+  const gradingMode: SessionGradingMode = "standard";
   const [startingReception, setStartingReception] = useState(false);
   const [receptionDetails, setReceptionDetails] = useState({
     testDate: "",
@@ -631,7 +634,7 @@ export function TemplateEditorPage() {
       return () => window.clearTimeout(timer);
     }
     if (
-      state === "completed" &&
+      (state === "completed" || state === "failed") &&
       completedGenerationRef.current !== state
     ) {
       completedGenerationRef.current = state;
@@ -942,7 +945,6 @@ export function TemplateEditorPage() {
     receptionIdempotencyKeyRef.current = "";
     pendingPublishReceptionRef.current = undefined;
     setReceptionOpen(false);
-    setGradingMode(undefined);
   }
 
   async function prepareReception() {
@@ -1025,8 +1027,7 @@ export function TemplateEditorPage() {
   }
 
   async function startReception() {
-    if (startingReception || (gradingMode === "batch" && batchAvailability !== "ready")) return;
-    setGradingMode(gradingMode);
+    if (startingReception) return;
     setStartingReception(true);
     setActionError(undefined);
     try {
@@ -1167,7 +1168,7 @@ export function TemplateEditorPage() {
             <Icon name="arrowLeft" />
           </Link>
           <div>
-            <h1>{template.title}</h1>
+            <h1 title={template.title}>{template.title}</h1>
             <span>
               第{editor.data.version.versionNumber}版{" "}
               <StatusBadge status={editor.data.version.state} />
@@ -1206,18 +1207,30 @@ export function TemplateEditorPage() {
           <span className="editor-total">
             {editor.data.version.correctnessOnly ? "配点なし（正誤のみ）" : <>合計 <strong>{formatPoints(totalPoints)}</strong>点</>}
           </span>
-          {!isArchived && <Button variant="secondary" onClick={() => setMetadataOpen(true)}>テスト情報を編集</Button>}
-          <Button variant="secondary" onClick={() => setCriteriaOpen(true)}>合格基準</Button>
-          {canStartReception ? (
-            <Button
-              onClick={() => void prepareReception()}
-              disabled={
-                validating || (isDraftVersion && saveState !== "saved")
-              }
-            >
+          {canStartReception && (
+            <Button onClick={() => void prepareReception()} disabled={validating || (isDraftVersion && saveState !== "saved")}>
               {validating ? "確認中…" : "受付を開始"}
             </Button>
-          ) : null}
+          )}
+          {!isArchived && <Button variant="secondary" onClick={() => setMetadataOpen(true)}>テスト情報を編集</Button>}
+          <Button variant="secondary" onClick={() => setCriteriaOpen(true)}>合格基準</Button>
+          {!isArchived && sources.length > 0 && (isDraftVersion || isPublishedVersion) && <RegenerationAction
+            label="ひな形を作り直す" size="medium" disabled={saveState !== "saved" || !editor.data.version.revision}
+            description={isPublishedVersion
+              ? "元の問題用紙を読み直し、新しい版に設問・模範解答・配点を作成します。受付済みの答案はこれまでの版で採点されます。"
+              : "元の問題用紙を読み直し、すべての設問・模範解答・配点を置き換えます。手で修正した内容も、読み取りが成功すると置き換わります。"}
+            run={async () => {
+              const result = await api.post<{ templateVersionId: string }>(
+                `/templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(versionId)}:generateDraft`,
+                { replaceQuestions: true, revision: editor.data?.version.revision }, { idempotencyKey: newIdempotencyKey() });
+              if (result.templateVersionId !== versionId) {
+                navigate(`/templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(result.templateVersionId)}`);
+              } else {
+                setValidation(undefined);
+                generation.reload();
+                editor.reload();
+              }
+            }} />}
         </div>
       </header>
 
@@ -1301,12 +1314,9 @@ export function TemplateEditorPage() {
       {generation.data &&
       ["queued", "running"].includes(generation.data.state) ? (
         <InlineAlert tone="info" title="採点基準の下書きを作成しています">
-          <p>
-            この画面を閉じても処理は続きます。
-            {generation.data.completedQuestions !== undefined
-              ? ` ${generation.data.completedQuestions}問を確認済みです。`
-              : ""}
-          </p>
+          {generation.data.completedQuestions !== undefined && (
+            <p>{generation.data.completedQuestions}問を確認済みです。</p>
+          )}
         </InlineAlert>
       ) : null}
       {generation.data?.state === "failed" ? (
@@ -1318,6 +1328,7 @@ export function TemplateEditorPage() {
               <Button
                 size="small"
                 variant="secondary"
+                leadingIcon="spark"
                 onClick={() => void retryGeneration()}
                 disabled={retryingGeneration}
               >
@@ -1417,6 +1428,7 @@ export function TemplateEditorPage() {
                         selectedId === question.id
                       ) {
                         setSelectedId(question.id);
+                        focusReviewDetail(propertiesRef);
                       }
                     }}
                   >
@@ -1446,33 +1458,16 @@ export function TemplateEditorPage() {
                   </button>
                   {!isReadOnly && selectedId === question.id ? (
                     <div className="question-list__actions">
-                      <IconButton
-                        label="上へ移動"
-                        icon="arrowLeft"
-                        disabled={index === 0 || saveState !== "saved"}
-                        onClick={() => void moveQuestion(index, -1)}
-                      />
-                      <IconButton
-                        label="下へ移動"
-                        icon="arrowRight"
-                        disabled={
-                          index === questions.length - 1 ||
-                          saveState !== "saved"
-                        }
-                        onClick={() => void moveQuestion(index, 1)}
-                      />
-                      <IconButton
-                        label="複製"
-                        icon="copy"
-                        disabled={saveState !== "saved"}
-                        onClick={() => void addQuestion(question)}
-                      />
-                      <IconButton
-                        label="削除"
-                        icon="trash"
-                        disabled={saveState !== "saved"}
-                        onClick={() => void deleteQuestion(question)}
-                      />
+                      <ActionMenu label={`設問${index + 1}の操作`}>
+                        <Button variant="quiet" disabled={index === 0 || saveState !== "saved"}
+                          onClick={() => void moveQuestion(index, -1)}>上へ移動</Button>
+                        <Button variant="quiet" disabled={index === questions.length - 1 || saveState !== "saved"}
+                          onClick={() => void moveQuestion(index, 1)}>下へ移動</Button>
+                        <Button variant="quiet" disabled={saveState !== "saved"}
+                          onClick={() => void addQuestion(question)}>複製</Button>
+                        <Button variant="quiet" disabled={saveState !== "saved"}
+                          onClick={() => void deleteQuestion(question)}>削除</Button>
+                      </ActionMenu>
                     </div>
                   ) : null}
                   </li>
@@ -1590,7 +1585,7 @@ export function TemplateEditorPage() {
           </div>
         </section>
 
-        <aside className="question-properties" aria-label="選択中の問題">
+        <aside ref={propertiesRef} tabIndex={-1} className="question-properties" aria-label="選択中の問題">
           {draft ? (
             <QuestionProperties
               question={draft}
@@ -1639,7 +1634,7 @@ export function TemplateEditorPage() {
             </Button>
             <Button
               onClick={() => void startReception()}
-              disabled={startingReception || (gradingMode === "batch" && batchAvailability !== "ready")}
+              disabled={startingReception}
             >
               {startingReception ? "開始しています…" : "受付を開始"}
             </Button>
@@ -1648,12 +1643,6 @@ export function TemplateEditorPage() {
       >
         <div className="session-form">
           <TemplateSessionMetadata template={template} />
-          <GradingModeField value={gradingMode} availability={batchAvailability}
-            disabled={startingReception} onChange={(value) => {
-              receptionIdempotencyKeyRef.current = "";
-              pendingPublishReceptionRef.current = undefined;
-              setGradingMode(value);
-            }} />
           <div className="form-grid form-grid--2">
             <Field
               label="実施日（任意）"
@@ -1814,7 +1803,7 @@ export function QuestionProperties({
           <small>原本と修正内容を照合した後に使用します。</small>
         </div>
       ) : null}
-      <div className="form-grid form-grid--2">
+      <div className="form-grid form-grid--2 question-number-fields">
         <Field
           label="大問"
           htmlFor="major-question-label"

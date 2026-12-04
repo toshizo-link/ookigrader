@@ -47,7 +47,8 @@ public sealed record RetryTemplateGenerationBatchCommand(
     string StaffUserId,
     bool IsAdministrator,
     string OperationId,
-    string CorrelationId);
+    string CorrelationId,
+    bool ReplaceAll = false);
 
 public sealed record CancelTemplateGenerationBatchCommand(
     string BatchId,
@@ -148,6 +149,9 @@ public sealed class TemplateGenerationFinalizationService
         "TEMPLATE_EXTRACTION_FAILED",
         "TEMPLATE_DRAFT_INVALID",
         "COST_RESERVATION_FAILED",
+        "AI_PRICING_UNAVAILABLE",
+        "AI_DAILY_BUDGET_LIMIT",
+        "AI_MONTHLY_BUDGET_LIMIT",
     ];
 
     private readonly OokiGraderDbContext _db;
@@ -379,23 +383,29 @@ public sealed class TemplateGenerationFinalizationService
             throw Stale(batch.Revision);
         }
 
-        var failedUnits = batch.Units
-            .Where(item => item.Status == TemplateGenerationUnitStatus.Failed)
+        var retryUnits = batch.Units
+            .Where(item => command.ReplaceAll || item.Status == TemplateGenerationUnitStatus.Failed)
             .OrderBy(item => item.Sequence)
             .ToArray();
-        if (batch.Status != TemplateGenerationBatchStatus.Failed
-            || failedUnits.Length == 0)
+        if ((batch.Status != TemplateGenerationBatchStatus.Failed
+                && !(command.ReplaceAll && batch.Status == TemplateGenerationBatchStatus.NeedsFinalCheck))
+            || retryUnits.Length == 0 || retryUnits.Any(unit => unit.CreatedTemplateVersionId is not null))
         {
             throw StateConflict(batch.Revision);
         }
 
         var now = _timeProvider.GetUtcNow();
         var supersededJobs = await CancelSupersededCurrentUnitJobsAsync(
-                failedUnits,
+                retryUnits,
                 now,
                 cancellationToken)
             .ConfigureAwait(false);
-        foreach (var unit in failedUnits)
+        if (command.ReplaceAll)
+        {
+            await ResetGeneratedDraftsAsync(retryUnits, cancellationToken);
+            batch.CompletedUnitCount = 0;
+        }
+        foreach (var unit in retryUnits)
         {
             var jobId = _ids.NewId();
             _db.BackgroundJobs.Add(new BackgroundJobEntity
@@ -412,7 +422,7 @@ public sealed class TemplateGenerationFinalizationService
                         unitId = unit.Id,
                         batchId = batch.Id,
                         generationProfileHash = unit.GenerationProfileHash,
-                        previousFailedJobId = unit.ExtractionJobId,
+                        previousFailedJobId = command.ReplaceAll ? null : unit.ExtractionJobId,
                     },
                     JsonOptions),
                 State = "queued",
@@ -446,7 +456,8 @@ public sealed class TemplateGenerationFinalizationService
             new
             {
                 retry = true,
-                failedUnitCount = failedUnits.Length,
+                retriedUnitCount = retryUnits.Length,
+                replaceAll = command.ReplaceAll,
                 supersededJobCount = supersededJobs.Count,
                 supersededJobPreviousStates = supersededJobs.PreviousStateCounts,
                 expectedBatchRowVersion = command.ExpectedRowVersion,
@@ -464,6 +475,41 @@ public sealed class TemplateGenerationFinalizationService
                 command.IsAdministrator,
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task ResetGeneratedDraftsAsync(TemplateGenerationUnitEntity[] units, CancellationToken token)
+    {
+        var ids = units.Select(unit => unit.Id).ToArray();
+        var sources = await _db.TemplateGenerationDerivedSources
+            .Include(source => source.FileReference).ThenInclude(reference => reference!.FileObject)
+            .Where(source => ids.Contains(source.UnitId)).ToListAsync(token);
+        foreach (var source in sources)
+        {
+            _db.TemplateGenerationDerivedSources.Remove(source);
+            if (source.FileReference is { } reference)
+            {
+                reference.FileObject.ReferenceCountCache--;
+                _db.FileReferences.Remove(reference);
+            }
+        }
+        foreach (var unit in units)
+        {
+            unit.ExtractionDraftJson = null;
+            unit.ExtractionDraftHash = null;
+            unit.PrintedTestName = null;
+            unit.UserConfirmedBaseName = null;
+            unit.FinalTemplateName = null;
+            unit.DerivedSourceObjectKey = null;
+            unit.DerivedSourceSha256 = null;
+            unit.PaperGrade = GradeLevel.Unknown;
+            unit.TeacherNote = null;
+            if (!unit.GradeConfirmedByUser)
+            {
+                unit.ResolvedGrade = unit.FilenameGrade;
+                unit.GradeEvidence = unit.FilenameGrade == GradeLevel.Unknown ? GradeEvidence.None : GradeEvidence.FileName;
+            }
+            unit.WarningsJson = "[]";
+        }
     }
 
     public async Task<TemplateGenerationBatchSnapshot> CancelAsync(
@@ -1022,7 +1068,7 @@ public sealed class TemplateGenerationFinalizationService
             State = "draft",
             TargetTotalPointsMilli = correctnessOnly
                 ? null
-                : questions.Sum(item => EffectivePointsMilli(item.question.SuggestedPointsMilli)),
+                : questions.Sum(item => EffectivePointsMilli(item.question)),
             DefaultPointsMilli = DefaultGeneratedQuestionPointsMilli,
             DefaultAllowNonKanji = false,
             PipelineVersion = TemplateGenerationUnitJobWorker.PipelineVersion,
@@ -1113,11 +1159,11 @@ public sealed class TemplateGenerationFinalizationService
                 GradingMode = GradingModeFor(proposal.QuestionType),
                 MaxPointsMilli = correctnessOnly
                     ? DefaultGeneratedQuestionPointsMilli
-                    : EffectivePointsMilli(proposal.SuggestedPointsMilli),
+                    : EffectivePointsMilli(proposal),
                 PointIncrementMilli = correctnessOnly
                     ? DefaultGeneratedQuestionPointsMilli
                     : QuestionGradingDefaultPolicy.PointIncrementMilliFor(
-                        EffectivePointsMilli(proposal.SuggestedPointsMilli)),
+                        EffectivePointsMilli(proposal)),
                 AllowNonKanji = proposal.AllowNonKanjiSuggestion,
                 RequiresCompleteAnswer =
                     correctnessOnly || proposal.RequiresCompleteAnswerSuggestion,
@@ -1537,10 +1583,10 @@ public sealed class TemplateGenerationFinalizationService
             == finalName.LastIndexOf(suffix, StringComparison.Ordinal);
     }
 
-    private static long EffectivePointsMilli(long suggestedPointsMilli) =>
-        suggestedPointsMilli == 0
-            ? DefaultGeneratedQuestionPointsMilli
-            : suggestedPointsMilli;
+    // Drafts saved by older releases may contain an invented weight (e.g. 100 / 72).
+    // They have no printed allocation to substantiate it. Published versions are immutable.
+    private static long EffectivePointsMilli(CanonicalTemplateGenerationQuestion question) =>
+        PrintedPointAllocation.ReadMilli(question.PrintedPointAllocation) ?? DefaultGeneratedQuestionPointsMilli;
 
     private async Task<CancelledJobSummary> CancelSupersededCurrentUnitJobsAsync(
         IReadOnlyCollection<TemplateGenerationUnitEntity> units,

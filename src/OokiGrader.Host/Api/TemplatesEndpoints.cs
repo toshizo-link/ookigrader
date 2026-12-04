@@ -984,38 +984,7 @@ public static partial class TemplatesEndpoints
         var nextVersionNumber = template.Versions.Count == 0
             ? 1
             : checked(template.Versions.Max(version => version.VersionNumber) + 1);
-        var version = new TemplateVersionEntity
-        {
-            Id = UlidId.New(now),
-            TestTemplateId = templateId,
-            VersionNumber = nextVersionNumber,
-            State = "draft",
-            BasedOnVersionId = source?.Id,
-            TargetTotalPointsMilli = source?.CorrectnessOnly == true ? null : request.TargetTotalPointsMilli
-                ?? source?.TargetTotalPointsMilli,
-            DefaultPointsMilli = source?.CorrectnessOnly == true ? 1_000 : request.DefaultPointsMilli
-                ?? source?.DefaultPointsMilli
-                ?? template.DefaultPointsMilli,
-            DefaultAllowNonKanji = request.DefaultAllowNonKanji
-                ?? source?.DefaultAllowNonKanji
-                ?? false,
-            PipelineVersion = ManualPipelineVersion,
-            ExpectedSubmissionPageCount = source?.ExpectedSubmissionPageCount,
-            TestType = source?.TestType,
-            AnswerStyle = source?.AnswerStyle,
-            PromptSystem = source?.PromptSystem,
-            OriginatingBatchId = source?.OriginatingBatchId,
-            OriginatingUnitId = source?.OriginatingUnitId,
-            GenerationProfileVersion = source?.GenerationProfileVersion,
-            GenerationProfileJson = source?.GenerationProfileJson,
-            GenerationProfileHash = source?.GenerationProfileHash,
-            StepSetIndex = source?.StepSetIndex,
-            StepVariationIndex = source?.StepVariationIndex,
-            PrintedTestName = source?.PrintedTestName,
-            ResolvedGrade = source?.ResolvedGrade,
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
+        var version = CreateDraftVersion(template, source, request, nextVersionNumber, now);
         db.TemplateVersions.Add(version);
 
         if (source is not null)
@@ -1363,7 +1332,7 @@ public static partial class TemplatesEndpoints
             enableRangeProcessing: true);
     }
 
-    private static async Task<IResult> GenerateTemplateDraft(
+    internal static async Task<IResult> GenerateTemplateDraft(
         string templateId,
         string versionId,
         HttpContext context,
@@ -1377,12 +1346,7 @@ public static partial class TemplatesEndpoints
         if (!configuration.GetValue(
                 "Features:Ai.TemplateGeneration",
                 false)
-            || (!configuration.GetValue(
-                    "Features:Ai.GeminiDirect",
-                    false)
-                && !configuration.GetValue(
-                    "Features:Ai.OpenRouter",
-                    false)))
+            || !configuration.GetValue("Features:Ai.OpenRouter", false))
         {
             return ApiHelpers.Problem(
                 context,
@@ -1435,7 +1399,10 @@ public static partial class TemplatesEndpoints
             return Archived(context);
         }
 
-        if (version.State != "draft")
+        var replaceQuestions = request?.ReplaceQuestions == true;
+        if (replaceQuestions && request?.Revision != version.Revision) return Stale(context, version.Revision);
+        var createRevision = replaceQuestions && version.State == "published";
+        if (!createRevision && version.State != "draft")
         {
             return Immutable(context);
         }
@@ -1456,7 +1423,7 @@ public static partial class TemplatesEndpoints
                 ]);
         }
 
-        if (version.Questions.Count > 0)
+        if (!replaceQuestions && version.Questions.Count > 0)
         {
             return Conflict(
                 context,
@@ -1485,13 +1452,7 @@ public static partial class TemplatesEndpoints
             || !AiProviderCatalog.SupportsImageTasks(
                 profile.AiConnection.Provider,
                 profile.AiConnection.ModelId)
-            || (profile.AiConnection.Provider == AiProviders.GeminiDirect
-                ? !configuration.GetValue(
-                    "Features:Ai.GeminiDirect",
-                    false)
-                : !configuration.GetValue(
-                    "Features:Ai.OpenRouter",
-                    false))
+            || profile.AiConnection.Provider != AiProviders.OpenRouter
             || profile.AiConnection.State != "active"
             || profile.AiConnection.LastCapabilityProbeState != "passed")
         {
@@ -1504,7 +1465,19 @@ public static partial class TemplatesEndpoints
         }
 
         var now = timeProvider.GetUtcNow();
-        var generationRevision = checked(version.Revision + 1);
+        if (createRevision)
+        {
+            if (await db.TemplateVersions.AnyAsync(v => v.TestTemplateId == templateId
+                && (v.State == "draft" || v.State == "generating"), cancellationToken))
+                return Conflict(context, "TEMPLATE_DRAFT_EXISTS", "編集中の版があります", "ひな形一覧から編集中の版を開いて作り直してください。");
+            var next = checked(await db.TemplateVersions.Where(v => v.TestTemplateId == templateId)
+                .MaxAsync(v => v.VersionNumber, cancellationToken) + 1);
+            var previous = version;
+            version = CreateDraftVersion(previous.TestTemplate, previous, new CreateTemplateVersionApiRequest(), next, now);
+            db.TemplateVersions.Add(version);
+            CloneVersionSources(db, previous, version, now, principal);
+        }
+        var generationRevision = createRevision ? version.Revision : checked(version.Revision + 1);
         var generationJobPrefix =
             $"template-version:{version.Id}:gemini-extract:";
         var supersededJobs = await db.BackgroundJobs
@@ -1536,6 +1509,7 @@ public static partial class TemplatesEndpoints
             {
                 templateVersionId = version.Id,
                 generationRevision,
+                replaceQuestions,
                 replaceableMetadataFields,
             }),
             State = "queued",
@@ -1641,21 +1615,12 @@ public static partial class TemplatesEndpoints
             .OrderByDescending(item => item.CreatedAt)
             .ThenByDescending(item => item.Id)
             .FirstOrDefaultAsync(cancellationToken);
-        var state = version.AiGenerationProvenanceId is not null
-            ? "completed"
-            : version.State == "generating"
-                ? latestRequest?.State == "dispatching"
-                    || latestJob?.State == "leased"
-                        ? "running"
-                        : "queued"
-                : latestRequest?.State is
-                    "invalid_output"
-                    or "safety_blocked"
-                    or "failed"
-                    or "budget_blocked"
-                    || latestJob?.State is "failed" or "blocked"
-                        ? "failed"
-                        : "manual";
+        var state = version.State == "generating"
+            ? latestJob?.State == "leased" || latestRequest?.State == "dispatching" ? "running" : "queued"
+            : latestJob?.State is "failed" or "blocked"
+                || latestRequest?.State is "invalid_output" or "safety_blocked" or "failed" or "budget_blocked"
+                ? "failed"
+                : version.AiGenerationProvenanceId is not null ? "completed" : "manual";
         var errorCode = latestRequest?.ErrorCode ?? latestJob?.ErrorCode;
         IReadOnlyList<TemplateValidationIssue> reviewIssues =
             state == "completed"
@@ -2818,8 +2783,7 @@ public static partial class TemplatesEndpoints
         }
 
         var now = timeProvider.GetUtcNow();
-        var grading = await CapabilitiesEndpoints.ResolveGradingModeAsync(
-            request?.GradingMode, context, db, cancellationToken);
+        var grading = CapabilitiesEndpoints.ResolveGradingMode(request?.GradingMode, context);
         if (grading.Error is not null) return grading.Error;
 
         var autoVerified = AutoVerifySafeGeneratedProposals(version, now);
@@ -3288,7 +3252,8 @@ public static partial class TemplatesEndpoints
             preferredVersion?.CorrectnessOnly == true,
             template.TestSeriesName,
             template.SeriesTerm,
-            template.SeriesRound);
+            template.SeriesRound,
+            template.Versions.Where(v => v.State is "draft" or "generating").OrderByDescending(v => v.VersionNumber).FirstOrDefault()?.Id);
     }
 
     private static TemplateVersionResponse ToVersionDetail(
@@ -4260,11 +4225,7 @@ public static partial class TemplatesEndpoints
                 PageFinding: issue.Code == "template.answer_slot_inventory_mismatch" ? issue.Message : null))
             .ToList();
         var total = TrySumPoints(version.Questions, out var sum) ? sum : 0;
-        var kanjiRequired = version.Questions.Count(question =>
-            !question.AllowNonKanji
-            && question.AcceptedAnswers.Any(answer =>
-                answer.VariantType == "canonical"
-                && KanjiDetector.ContainsKanji(answer.AnswerText)));
+        var kanjiRequired = version.Questions.Count(QuestionEntityDomainMapper.RequiresKanji);
 
         return new TemplateValidationResponse(
             issues.All(issue => !issue.Blocking),
@@ -4940,7 +4901,43 @@ public static partial class TemplatesEndpoints
             source);
     }
 
-    private static void CloneVersionContent(
+    private static TemplateVersionEntity CreateDraftVersion(TestTemplateEntity template, TemplateVersionEntity? source,
+        CreateTemplateVersionApiRequest request, int nextVersionNumber, DateTimeOffset now) =>
+        new TemplateVersionEntity
+        {
+            Id = UlidId.New(now),
+            TestTemplate = template,
+            TestTemplateId = template.Id,
+            VersionNumber = nextVersionNumber,
+            State = "draft",
+            BasedOnVersionId = source?.Id,
+            TargetTotalPointsMilli = source?.CorrectnessOnly == true ? null : request.TargetTotalPointsMilli
+                ?? source?.TargetTotalPointsMilli,
+            DefaultPointsMilli = source?.CorrectnessOnly == true ? 1_000 : request.DefaultPointsMilli
+                ?? source?.DefaultPointsMilli
+                ?? template.DefaultPointsMilli,
+            DefaultAllowNonKanji = request.DefaultAllowNonKanji
+                ?? source?.DefaultAllowNonKanji
+                ?? false,
+            PipelineVersion = ManualPipelineVersion,
+            ExpectedSubmissionPageCount = source?.ExpectedSubmissionPageCount,
+            TestType = source?.TestType,
+            AnswerStyle = source?.AnswerStyle,
+            PromptSystem = source?.PromptSystem,
+            OriginatingBatchId = source?.OriginatingBatchId,
+            OriginatingUnitId = source?.OriginatingUnitId,
+            GenerationProfileVersion = source?.GenerationProfileVersion,
+            GenerationProfileJson = source?.GenerationProfileJson,
+            GenerationProfileHash = source?.GenerationProfileHash,
+            StepSetIndex = source?.StepSetIndex,
+            StepVariationIndex = source?.StepVariationIndex,
+            PrintedTestName = source?.PrintedTestName,
+            ResolvedGrade = source?.ResolvedGrade,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+    private static void CloneVersionSources(
         OokiGraderDbContext db,
         TemplateVersionEntity source,
         TemplateVersionEntity destination,
@@ -4963,6 +4960,16 @@ public static partial class TemplatesEndpoints
             });
         }
 
+    }
+
+    private static void CloneVersionContent(
+        OokiGraderDbContext db,
+        TemplateVersionEntity source,
+        TemplateVersionEntity destination,
+        DateTimeOffset now,
+        ClaimsPrincipal principal)
+    {
+        CloneVersionSources(db, source, destination, now, principal);
         var sequence = source.Sources.Count + 10L;
         foreach (var sourceQuestion in source.Questions.OrderBy(item => item.OrderIndex))
         {
@@ -6093,8 +6100,10 @@ public static partial class TemplatesEndpoints
         public string? DisplayName { get; init; }
     }
 
-    private sealed record GenerateTemplateDraftApiRequest
+    internal sealed record GenerateTemplateDraftApiRequest
     {
+        public bool ReplaceQuestions { get; init; }
+        public long? Revision { get; init; }
         public string? Priority { get; init; }
 
         public IReadOnlyList<string>? ReplaceableMetadataFields { get; init; }
@@ -6263,7 +6272,8 @@ public static partial class TemplatesEndpoints
         bool CorrectnessOnly,
         string? TestSeriesName,
         string? SeriesTerm,
-        int? SeriesRound);
+        int? SeriesRound,
+        string? EditableVersionId);
 
     private sealed record TemplateVersionResponse(
         string Id,

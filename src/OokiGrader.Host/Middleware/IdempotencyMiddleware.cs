@@ -168,8 +168,8 @@ public sealed class IdempotencyMiddleware(
         && !context.Request.Path.StartsWithSegments("/api/v1/auth");
 
     private static bool RequiresIdempotency(HttpContext context) =>
-        context.GetEndpoint()?.Metadata
-            .GetMetadata<AllowNonIdempotentMutationMetadata>() is null;
+        context.GetEndpoint() is RouteEndpoint route
+        && route.Metadata.GetMetadata<AllowNonIdempotentMutationMetadata>() is null;
 
     private static bool IsValidKey(string? value) =>
         value is { Length: > 0 and <= 64 }

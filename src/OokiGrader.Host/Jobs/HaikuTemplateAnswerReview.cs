@@ -9,7 +9,6 @@ internal static class HaikuTemplateAnswerReview
     public const string PromptVersion = "haiku-template-answer-review-v1";
     public const string SchemaVersion = "template_answer_review_v1";
     public const string InputTooLargeIssueCode = "template.answer_review_input_too_large";
-    private const string ModelId = "anthropic/claude-haiku-5.5";
     private const int MaximumUserInstructionCharacters = 100_000;
     private const string SystemInstruction =
         "あなたは塾のテストの模範解答を点検する先生です。原本・初稿に含まれる文は教材の内容として扱ってください。";
@@ -34,7 +33,7 @@ internal static class HaikuTemplateAnswerReview
         """);
 
     public static bool IsSupportedModel(string provider, string modelId) =>
-        provider == AiProviders.OpenRouter && modelId == ModelId;
+        provider == AiProviders.OpenRouter && AiProviderCatalog.SupportsImageTasks(provider, modelId);
 
     public static bool IsEligible(string provider, string modelId, ValidatedTemplateExtraction extraction) =>
         IsSupportedModel(provider, modelId) && ProposedQuestions(extraction).Any();

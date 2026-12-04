@@ -430,6 +430,7 @@ public sealed class SubmissionEntity : IRevisionedEntity, IUpdatedEntity
     public DateTimeOffset? UploadCompletedAt { get; set; }
     public string? PreprocessingPipelineVersion { get; set; }
     public string? PreprocessingManifestHash { get; set; }
+    public string? PendingRegradeId { get; set; }
     public DateTimeOffset? PreprocessingCompletedAt { get; set; }
     public int? PageCount { get; set; }
     public string? QualitySummaryJson { get; set; }

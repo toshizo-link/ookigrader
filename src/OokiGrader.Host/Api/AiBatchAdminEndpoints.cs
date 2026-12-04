@@ -353,8 +353,10 @@ internal static class AiBatchAdminEndpoints
         IDbContextFactory<OokiGraderDbContext> dbContextFactory,
         IWriteCoordinator writeCoordinator,
         TimeProvider timeProvider,
+        Microsoft.Extensions.Options.IOptions<AiBatchJobWorkerOptions> batchOptions,
         CancellationToken cancellationToken)
     {
+        if (batchOptions.Value.FinishSubmittedOnly) return BatchRetired(context);
         if (request.CompatibilityKey is not { Length: 64 }
             || request.CompatibilityKey.Any(character =>
                 character is not (>= '0' and <= '9'
@@ -634,6 +636,10 @@ internal static class AiBatchAdminEndpoints
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    private static IResult BatchRetired(HttpContext context) => ApiHelpers.Problem(context,
+        StatusCodes.Status410Gone, "GEMINI_BATCH_RETIRED", "まとめ採点の受付は終了しました",
+        "送信済みの処理は結果を確認できます。新しい答案はOpenRouterで採点します。");
+
     private static Task<IResult> ExpediteAsync(
         string batchId,
         HttpContext context,
@@ -645,6 +651,7 @@ internal static class AiBatchAdminEndpoints
             batchOptions,
         CancellationToken cancellationToken)
     {
+        if (batchOptions.Value.FinishSubmittedOnly) return Task.FromResult(BatchRetired(context));
         return writeCoordinator.ExecuteAsync<IResult>(async token =>
         {
             await using var db = await dbContextFactory

@@ -170,6 +170,7 @@ describe("TemplatesPage template-generation capability", () => {
     capabilityState.enabled = false;
     generationQueryState.items = [makeGenerationBatch({ id: "old-failure", status: "failed", rowVersion: 9 })];
     renderPage();
+    expect(screen.getByRole("link", { name: "確認・再試行へ" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "削除" }));
     expect(screen.getByRole("dialog", { name: "作成途中のひな形を削除しますか？" })).toBeVisible();
     expect(apiState.post).not.toHaveBeenCalled();
@@ -205,6 +206,7 @@ describe("TemplatesPage lifecycle actions", () => {
       "href",
       "/templates/template-1/versions/version-1",
     );
+    expect(screen.getByRole("button", { name: "テスト情報を編集" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "アーカイブ" }));
 
     expect(

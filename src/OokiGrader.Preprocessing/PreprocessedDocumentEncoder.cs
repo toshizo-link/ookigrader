@@ -139,6 +139,11 @@ public static class PreprocessedDocumentEncoder
         Stream output,
         long maximumOutputBytes = PreprocessingOptions.DefaultMaxInputBytes) =>
         new(output, maximumOutputBytes);
+
+    public static FileStream CreateTemporaryPdfStream() => new(
+        Path.Combine(Path.GetTempPath(), $"ooki-scan-{Guid.NewGuid():N}.pdf"),
+        FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 128 * 1024,
+        FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
 }
 
 public sealed class PreprocessedPdfWriter : IDisposable
@@ -189,39 +194,42 @@ public sealed class PreprocessedPdfWriter : IDisposable
         PreprocessedPage page,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(page);
+        using var source = new MemoryStream(page.NormalizedPng.Bytes, writable: false);
+        AppendImagePage(source, page.PageNumber, page.Width, page.Height, page.DpiX, page.DpiY, cancellationToken);
+    }
+
+    public void AppendImagePage(Stream source, int pageNumber, int width, int height, int dpiX, int dpiY,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (_completed)
         {
             throw new InvalidOperationException("The PDF writer is already complete.");
         }
 
         if (_lastPageNumber is { } lastPageNumber
-            && page.PageNumber <= lastPageNumber)
+            && pageNumber <= lastPageNumber)
         {
             throw new ArgumentException(
                 "PDF pages must be appended in strictly increasing page-number order.",
-                nameof(page));
+                nameof(pageNumber));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        using var bitmap = SKBitmap.Decode(page.NormalizedPng.Bytes)
-            ?? throw new PreprocessingException(
-                "normalized_page_invalid",
-                $"Normalized page {page.PageNumber} could not be decoded.");
-        if (bitmap.Width != page.Width
-            || bitmap.Height != page.Height
-            || page.DpiX <= 0
-            || page.DpiY <= 0)
+        using var codec = SKCodec.Create(source);
+        if (codec is null || codec.Info.Width != width || codec.Info.Height != height || dpiX <= 0 || dpiY <= 0)
         {
             throw new PreprocessingException(
                 "normalized_page_invalid",
-                $"Normalized page {page.PageNumber} dimensions or DPI changed.");
+                $"Normalized page {pageNumber} dimensions or DPI changed.");
         }
 
+        using var bitmap = SKBitmap.Decode(codec) ?? throw new PreprocessingException(
+            "normalized_page_invalid", $"Normalized page {pageNumber} could not be decoded.");
         using var image = SKImage.FromBitmap(bitmap);
-        var pageWidthPoints = checked(page.Width * 72f / page.DpiX);
-        var pageHeightPoints = checked(page.Height * 72f / page.DpiY);
+        var pageWidthPoints = checked(width * 72f / dpiX);
+        var pageHeightPoints = checked(height * 72f / dpiY);
         if (!float.IsFinite(pageWidthPoints)
             || !float.IsFinite(pageHeightPoints)
             || pageWidthPoints <= 0
@@ -229,13 +237,13 @@ public sealed class PreprocessedPdfWriter : IDisposable
         {
             throw new PreprocessingException(
                 "normalized_page_invalid",
-                $"Normalized page {page.PageNumber} has invalid physical dimensions.");
+                $"Normalized page {pageNumber} has invalid physical dimensions.");
         }
 
         var canvas = _document.BeginPage(pageWidthPoints, pageHeightPoints)
             ?? throw new PreprocessingException(
                 "pdf_encode_failed",
-                $"Normalized page {page.PageNumber} could not be added.");
+                $"Normalized page {pageNumber} could not be added.");
         canvas.Clear(SKColors.White);
         canvas.DrawImage(
             image,
@@ -244,7 +252,7 @@ public sealed class PreprocessedPdfWriter : IDisposable
             paint: null);
         _document.EndPage();
         _pageCount = checked(_pageCount + 1);
-        _lastPageNumber = page.PageNumber;
+        _lastPageNumber = pageNumber;
     }
 
     public void Complete(CancellationToken cancellationToken = default)

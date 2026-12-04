@@ -14,7 +14,7 @@ public sealed class HaikuTemplateAnswerReviewTests
     ];
 
     [Fact]
-    public void OnlyHaikuReceivesUnambiguousAiProposalsAndOriginalMediaInOrder()
+    public void VisionModelsReceiveUnambiguousAiProposalsAndOriginalMediaInOrder()
     {
         var proposed = Question("q1", "候補");
         var printed = Question("q2", "転記した解答") with { AnswerProvenance = "provided_model_answer" };
@@ -22,7 +22,8 @@ public sealed class HaikuTemplateAnswerReviewTests
         var draft = Draft(proposed, printed, duplicate, duplicate);
         Assert.True(HaikuTemplateAnswerReview.IsEligible(AiProviders.OpenRouter, Haiku, draft));
         Assert.False(HaikuTemplateAnswerReview.IsEligible(AiProviders.GeminiDirect, Haiku, draft));
-        Assert.False(HaikuTemplateAnswerReview.IsEligible(AiProviders.OpenRouter, "other", draft));
+        Assert.True(HaikuTemplateAnswerReview.IsEligible(AiProviders.OpenRouter, "openai/gpt-6.1-terra", draft));
+        Assert.False(HaikuTemplateAnswerReview.IsEligible(AiProviders.OpenRouter, "deepseek/deepseek-v4-flash", draft));
         Assert.False(HaikuTemplateAnswerReview.IsEligible(AiProviders.OpenRouter, Haiku, Draft(printed, duplicate, duplicate)));
 
         var request = HaikuTemplateAnswerReview.TryBuildRequest("attempt", draft, Media, 30_000, "MEDIA_RESOLUTION_HIGH");

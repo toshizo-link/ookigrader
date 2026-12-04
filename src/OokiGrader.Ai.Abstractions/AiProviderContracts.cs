@@ -160,7 +160,12 @@ public sealed record AiConnectionSettings(
     string Provider,
     Uri BaseAddress,
     string ModelId,
-    TimeSpan Timeout);
+    TimeSpan Timeout)
+{
+    public TimeSpan RequestTimeout(string taskType) =>
+        Provider == AiProviders.OpenRouter && taskType == AiTaskTypes.TemplateExtraction
+            ? TimeSpan.FromMinutes(10) : Timeout;
+}
 
 public sealed record AiMediaPart(
     string MimeType,

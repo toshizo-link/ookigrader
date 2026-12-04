@@ -87,6 +87,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
     private readonly ILogger<AiInitialGradingJobWorker> _logger;
     private readonly AiInitialGradingJobWorkerOptions _options;
     private readonly AiBatchRequestStager? _batchRequestStager;
+    private readonly OpenRouterPricingCatalog? _pricingCatalog;
     private readonly string _workerId = $"gemini-grade-{Guid.NewGuid():N}";
 
     public AiInitialGradingJobWorker(
@@ -101,7 +102,8 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         ILogger<AiInitialGradingJobWorker> logger,
         AiBatchRequestStager? batchRequestStager = null,
         IAiProviderClientResolver? providerResolver = null,
-        IAiProviderFeaturePolicy? providerFeaturePolicy = null)
+        IAiProviderFeaturePolicy? providerFeaturePolicy = null,
+        OpenRouterPricingCatalog? pricingCatalog = null)
     {
         _dbContextFactory = dbContextFactory;
         _writeCoordinator = writeCoordinator;
@@ -116,6 +118,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         _logger = logger;
         _options = options.Value;
         _batchRequestStager = batchRequestStager;
+        _pricingCatalog = pricingCatalog;
         _options.Validate();
     }
 
@@ -132,8 +135,8 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         var dispatchCommitted = false;
         try
         {
-            claim = await PrepareAsync(lease, cancellationToken)
-                .ConfigureAwait(false);
+            claim = await BudgetPriceLookup.PrepareAsync(_pricingCatalog, _timeProvider,
+                lookup => PrepareAsync(lease, lookup, cancellationToken), cancellationToken).ConfigureAwait(false);
             if (claim is null)
             {
                 return true;
@@ -386,6 +389,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                 .AsNoTracking()
                 .Where(item =>
                     item.VoidedAt == null
+                    && item.PendingRegradeId == null
                     && item.CurrentGradingRunId == null
                     && item.ScanPayloadState == "scan_available"
                     && item.PreprocessingCompletedAt != null
@@ -434,7 +438,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                         submissionId = item.Id,
                         templateVersionId = item.TemplateVersionId,
                         manifestHash = item.ManifestHash,
-                        gradingMode = item.GradingMode,
+                        gradingMode = profile.AiConnection.Provider == AiProviders.OpenRouter ? "standard" : item.GradingMode,
                     }),
                     State = "queued",
                     MaxAttempts = 8,
@@ -525,6 +529,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
 
     private Task<PreparedClaim?> PrepareAsync(
         JobLease lease,
+        BudgetPriceLookup lookup,
         CancellationToken cancellationToken)
     {
         return _writeCoordinator.ExecuteAsync(async token =>
@@ -737,7 +742,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                 return null;
             }
 
-            if (submission.CurrentGradingRunId is not null
+            if ((submission.CurrentGradingRunId is not null && submission.PendingRegradeId is null)
                 || submission.State == "needs_grade_review")
             {
                 throw Permanent("ai_grading_run_conflict");
@@ -928,6 +933,8 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                 if (requestEntity.State is
                     "invalid_output" or "safety_blocked" or "failed" or "cancelled")
                 {
+                    if (submission.PendingRegradeId is not null)
+                        RestorePreviousRunOrSetState(submission, "needs_attention");
                     BlockJob(job, now, requestEntity.ErrorCode ?? "ai_request_terminal");
                     await db.SaveChangesAsync(token).ConfigureAwait(false);
                     await transaction.CommitAsync(token).ConfigureAwait(false);
@@ -957,20 +964,11 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                 throw Permanent("ai_request_identity_invalid");
             }
 
-            var pricing = await db.PricingSnapshots
-                .AsNoTracking()
-                .Where(item =>
-                    item.Provider == profile.AiConnection.Provider
-                    && item.ModelId == profile.ModelId
-                    && item.EffectiveAt <= now)
-                .OrderByDescending(item => item.EffectiveAt)
-                .ThenByDescending(item => item.CapturedAt)
-                .ThenByDescending(item => item.Id)
-                .FirstOrDefaultAsync(token)
-                .ConfigureAwait(false);
             var budget = await db.AiBudgetPolicies
                 .SingleOrDefaultAsync(item => item.Id == "default", token)
                 .ConfigureAwait(false);
+            var pricing = await lookup.FindAsync(db, profile.AiConnection.Provider, profile.ModelId,
+                budget?.Active == true && executionProvider == AiProviders.OpenRouter, now, token).ConfigureAwait(false);
             var instruction = CreateUserInstruction(
                 requestEntity.RequestKey,
                 questionSnapshots,
@@ -1107,7 +1105,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         AiTaskProfileEntity profile, AiBatchRequestEntity? staged)
     {
         if (staged is not null) return "batch";
-        if (payload.ForceExpedite) return "standard";
+        if (profile.AiConnection.Provider == AiProviders.OpenRouter || payload.ForceExpedite) return "standard";
         if (payload.GradingMode is not null) return payload.GradingMode;
 
         // Preserve routing for jobs written before the per-test selection existed.
@@ -1147,6 +1145,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
             lease.Priority,
             submission.Id,
             submission.Revision,
+            submission.PendingRegradeId,
             version.Id,
             profile.Id,
             request.TaskProfileRevision,
@@ -1775,10 +1774,11 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                 ?? throw Permanent("ai_grading_submission_missing");
             var abandoned = submission.VoidedAt is not null;
             if ((!abandoned
-                    && (submission.CurrentGradingRunId is not null
+                    && ((submission.CurrentGradingRunId is not null && submission.PendingRegradeId is null)
                         || submission.State is not (
                             "needs_name_review" or "grading"
                             or "awaiting_grading")))
+                || submission.PendingRegradeId != claim.PendingRegradeId
                 || submission.Revision < claim.SubmissionRevision
                 || submission.ScanPayloadState != "scan_available"
                 || submission.PreprocessingManifestHash
@@ -1879,6 +1879,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                             claim.SubmissionId,
                             claim.TemplateVersionId,
                             claim.Artifacts[0].InputManifestHash,
+                            RegradeId: claim.PendingRegradeId,
                             ForceExpedite: claim.ForceExpedite,
                             GradingMode: claim.ProcessingStrategy == "gemini_batch" ? "batch" : "standard"),
                         claim.CanonicalInputManifestHash,
@@ -1943,6 +1944,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                 manifestHash = payload.ManifestHash,
                 forceExpedite = payload.ForceExpedite,
                 gradingMode = payload.GradingMode,
+                regradeId = payload.RegradeId,
                 continuationOfRequestId = completedChunks.OrderBy(chunk => chunk.Index).First().RequestId,
             }),
             State = "queued",
@@ -2020,7 +2022,8 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                     .DefaultIfEmpty()
                     .Max() + 1),
             TemplateVersionId = templateVersionId,
-            Reason = "gemini_submission_analysis",
+            Reason = submission.PendingRegradeId is null ? "gemini_submission_analysis" : "teacher_regrade",
+            SupersedesGradingRunId = submission.PendingRegradeId is null ? null : submission.CurrentGradingRunId,
             State = "needs_grade_review",
             Provider = provider,
             Model = actualModels.Length == 1
@@ -2210,6 +2213,12 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         run.State = identityConfirmed ? activatedState : "awaiting_identity";
         if (identityConfirmed)
         {
+            if (submission.PendingRegradeId is not null)
+            {
+                submission.PendingRegradeId = null;
+                submission.FinalizedAt = null;
+                submission.FinalizedByStaffUserId = null;
+            }
             submission.CurrentGradingRunId = run.Id;
             submission.State = activatedState;
             run.ActivatedAt = now;
@@ -2622,6 +2631,12 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
                     ReleaseReservation(db, request.Id, now);
                 }
 
+                if (ReadRegradeId(job.PayloadJson) is { } requested)
+                {
+                    var previous = await db.Submissions.Include(s => s.GradingRuns)
+                        .SingleOrDefaultAsync(s => s.PendingRegradeId == requested, token);
+                    if (previous is not null) RestorePreviousRunOrSetState(previous, "needs_attention");
+                }
                 if (disposition == FailureDisposition.Blocked)
                 {
                     BlockJob(job, now, errorCode);
@@ -2733,14 +2748,40 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var submission = await db.Submissions
+        var submission = await db.Submissions.Include(s => s.GradingRuns)
             .SingleOrDefaultAsync(item => item.Id == submissionId, cancellationToken)
             .ConfigureAwait(false);
         if (submission is not null
             && submission.State is "grading" or "awaiting_grading")
         {
-            submission.State = "needs_attention";
+            RestorePreviousRunOrSetState(submission, "needs_attention");
             submission.UpdatedAt = now;
+        }
+    }
+
+    private static string? ReadRegradeId(string payloadJson)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<GradingPayload>(payloadJson, PayloadSerializerOptions)?.RegradeId;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static void RestorePreviousRunOrSetState(SubmissionEntity submission, string fallback)
+    {
+        if (submission.PendingRegradeId is not null)
+        {
+            var original = submission.GradingRuns.SingleOrDefault(run => run.Id == submission.CurrentGradingRunId);
+            submission.State = original?.State ?? fallback;
+            submission.PendingRegradeId = null;
+        }
+        else
+        {
+            submission.State = fallback;
         }
     }
 
@@ -2886,7 +2927,8 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         QuestionEntity[] questions,
         GradingPayload payload)
     {
-        if ((submission.AssignedStudentId is null
+        if ((payload.AiRequestId is null && payload.RegradeId != submission.PendingRegradeId)
+            || (submission.AssignedStudentId is null
                 && !IsExplicitlyUnidentified(submission)
                 && submission.State != "needs_name_review")
             || submission.State is not (
@@ -2979,6 +3021,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
     {
         var canonical = new StringBuilder();
         AppendManifest(canonical, "submission", submission.Id);
+        if (submission.PendingRegradeId is not null) AppendManifest(canonical, "regrade", submission.PendingRegradeId);
         AppendManifest(
             canonical,
             "preprocessing",
@@ -3461,7 +3504,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         request.ErrorCode = errorCode;
         request.SafeErrorDetail = null;
         request.UpdatedAt = now;
-        submission.State = "awaiting_grading";
+        RestorePreviousRunOrSetState(submission, "awaiting_grading");
         BlockJob(job, now, errorCode);
     }
 
@@ -3477,7 +3520,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         request.SafeErrorDetail = "recovered_dispatching_request";
         request.CompletedAt = now;
         request.UpdatedAt = now;
-        submission.State = "needs_attention";
+        RestorePreviousRunOrSetState(submission, "needs_attention");
         BlockJob(job, now, "ai_dispatch_outcome_unknown");
     }
 
@@ -3681,7 +3724,8 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         string? AiRequestId = null,
         bool ForceExpedite = false,
         string? GradingMode = null,
-        string? ContinuationOfRequestId = null);
+        string? ContinuationOfRequestId = null,
+        string? RegradeId = null);
 
     private sealed record PreparedClaim(
         string JobId,
@@ -3689,6 +3733,7 @@ public sealed partial class AiInitialGradingJobWorker : BackgroundService
         int Priority,
         string SubmissionId,
         long SubmissionRevision,
+        string? PendingRegradeId,
         string TemplateVersionId,
         string TaskProfileId,
         long TaskProfileRevision,

@@ -37,7 +37,6 @@ public sealed class OrderedScanAssemblyWorker(
         PreprocessingOptions.DefaultMaxNormalizedArtifactBytes;
     private const long MaximumTemplateReferencePixels =
         PreprocessingOptions.DefaultMaxTotalPixels;
-    private const int CompositeSpoolBufferBytes = 128 * 1024;
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan LeaseHeartbeatInterval =
         TimeSpan.FromMinutes(3);
@@ -727,7 +726,7 @@ public sealed class OrderedScanAssemblyWorker(
                         MidpointRounding.AwayFromZero),
                     cancellationToken)
                 .ConfigureAwait(false);
-            await using var pdfSpool = CreateCompositeSpoolStream();
+            await using var pdfSpool = PreprocessedDocumentEncoder.CreateTemporaryPdfStream();
             using (var pdfWriter = PreprocessedDocumentEncoder.CreatePdfWriter(
                        pdfSpool,
                        PreprocessingOptions.DefaultMaxInputBytes))
@@ -1495,22 +1494,6 @@ public sealed class OrderedScanAssemblyWorker(
     {
         Array.Clear(page.NormalizedPng.Bytes);
         Array.Clear(page.ThumbnailPng.Bytes);
-    }
-
-    private static FileStream CreateCompositeSpoolStream()
-    {
-        var path = Path.Combine(
-            Path.GetTempPath(),
-            $"ooki-ordered-scan-{Guid.NewGuid():N}.pdf");
-        return new FileStream(
-            path,
-            FileMode.CreateNew,
-            FileAccess.ReadWrite,
-            FileShare.None,
-            CompositeSpoolBufferBytes,
-            FileOptions.Asynchronous
-            | FileOptions.SequentialScan
-            | FileOptions.DeleteOnClose);
     }
 
     private static bool TryParseTemplateStorageClass(

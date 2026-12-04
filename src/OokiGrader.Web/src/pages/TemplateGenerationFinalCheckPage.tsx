@@ -1,3 +1,4 @@
+import { RegenerateBatchAction } from "../components/RegenerationActions";
 import { seriesRoundLabel } from "../components/TemplateSeriesFields";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -20,7 +21,7 @@ import {
   testTypeLabel,
   warningMessage,
 } from "../lib/templateGeneration";
-import { Link, useParams } from "../router";
+import { Link, useNavigate, useParams } from "../router";
 import type {
   CreatedTemplateLink,
   TemplateGenerationBatch,
@@ -47,6 +48,7 @@ const GRADES: SelectableGrade[] = [
 ];
 
 export function TemplateGenerationFinalCheckPage() {
+  const navigate = useNavigate();
   const { batchId = "" } = useParams<{ batchId: string }>();
   const batchQuery = useApiQuery<TemplateGenerationBatch>(
     `template-generation-final-check:${batchId}`,
@@ -283,6 +285,10 @@ export function TemplateGenerationFinalCheckPage() {
       <PageHeader
         title={batch.status === "completed" ? "ひな形を作成しました" : "テスト名と学年の最終確認"}
         description="HOP・STEP・クラス分けテストには、教科・学年・分割番号からテスト名が付きます。"
+        actions={batch.status === "needsFinalCheck" && (
+          <RegenerateBatchAction batchId={batch.batchId} revision={batch.rowVersion} disabled={confirming || Boolean(savingKey)}
+            onQueued={() => navigate(`/templates/generation/${encodeURIComponent(batch.batchId)}`)} />
+        )}
         backAction={
           <Link
             className="back-link"

@@ -231,7 +231,7 @@ public sealed class TemplateWorkflowTests
     }
 
     [Fact]
-    public async Task NewSessionsDefaultToVerifiedBatchAndPreserveTheChosenModeOnReplay()
+    public async Task NewSessionsAlwaysUseStandardGradingEvenWhenAnOldBatchProfileWasVerified()
     {
         await using var app = await TemplateTestApplication.CreateAsync(enableSemantic: true);
         var (templateId, versionId) = await CreateTemplateAndVersionAsync(app);
@@ -241,8 +241,8 @@ public sealed class TemplateWorkflowTests
         var etag = RequiredEtag(await app.SendAsync(HttpMethod.Get, version, "teacher"));
         var batch = new { gradingMode = "batch" };
         var unavailable = await app.SendAsync(HttpMethod.Post, version + ":publish", "teacher", batch, etag);
-        Assert.Equal(HttpStatusCode.Conflict, unavailable.StatusCode);
-        Assert.Equal("GEMINI_BATCH_UNAVAILABLE", RequiredString(await ReadJsonAsync(unavailable), "code"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, unavailable.StatusCode);
+        Assert.Equal("TEST_SESSION_GRADING_MODE_INVALID", RequiredString(await ReadJsonAsync(unavailable), "code"));
         await app.WithDatabaseAsync(async db =>
         {
             var now = DateTimeOffset.UtcNow;
@@ -261,7 +261,7 @@ public sealed class TemplateWorkflowTests
         var created = await app.SendAsync(HttpMethod.Post, version + ":publish", "teacher", new { }, etag);
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         var session = (await ReadJsonAsync(created)).GetProperty("testSession");
-        Assert.Equal("batch", RequiredString(session, "gradingMode"));
+        Assert.Equal("standard", RequiredString(session, "gradingMode"));
         var sessionUrl = "/api/v1/test-sessions/" + RequiredString(session, "id");
         var standard = new { gradingMode = "standard", revision = session.GetProperty("revision").GetInt64() };
         Assert.Equal(HttpStatusCode.Forbidden, (await app.SendAsync(HttpMethod.Patch, sessionUrl, "scanOperator", standard)).StatusCode);
@@ -269,20 +269,16 @@ public sealed class TemplateWorkflowTests
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
         Assert.Equal("standard", RequiredString(await ReadJsonAsync(await app.SendAsync(HttpMethod.Get, sessionUrl, "teacher")), "gradingMode"));
 
-        foreach (var selection in new[] { "standard", "batch" })
-        {
-            var manual = await app.SendAsync(HttpMethod.Post, "/api/v1/test-sessions", "teacher",
-                new { templateVersionId = versionId, gradingMode = selection, openImmediately = true }, idempotencyKey: UlidId.New());
-            Assert.Equal(HttpStatusCode.Created, manual.StatusCode);
-            Assert.Equal(selection, RequiredString(await ReadJsonAsync(manual), "gradingMode"));
-        }
+        var legacyRequest = await app.SendAsync(HttpMethod.Post, "/api/v1/test-sessions", "teacher",
+            new { templateVersionId = versionId, gradingMode = "batch", openImmediately = true }, idempotencyKey: UlidId.New());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, legacyRequest.StatusCode);
         var key = UlidId.New();
         var automatic = new { templateVersionId = versionId, openImmediately = true };
         var sessionsUrl = "/api/v1/test-sessions";
         var newSession = await app.SendAsync(HttpMethod.Post, sessionsUrl, "teacher", automatic, idempotencyKey: key);
         Assert.Equal(HttpStatusCode.Created, newSession.StatusCode);
         var previous = await ReadJsonAsync(newSession);
-        Assert.Equal("batch", RequiredString(previous, "gradingMode"));
+        Assert.Equal("standard", RequiredString(previous, "gradingMode"));
         await app.WithDatabaseAsync(async db =>
         {
             var connection = await db.AiConnections.SingleAsync();
@@ -291,7 +287,7 @@ public sealed class TemplateWorkflowTests
         });
         var replay = await ReadJsonAsync(await app.SendAsync(HttpMethod.Post, sessionsUrl, "teacher", automatic, idempotencyKey: key));
         Assert.Equal(RequiredString(previous, "id"), RequiredString(replay, "id"));
-        Assert.Equal("batch", RequiredString(replay, "gradingMode"));
+        Assert.Equal("standard", RequiredString(replay, "gradingMode"));
         var different = await app.SendAsync(HttpMethod.Post, sessionsUrl, "teacher",
             new { templateVersionId = versionId, gradingMode = "standard", openImmediately = true }, idempotencyKey: key);
         Assert.Equal(HttpStatusCode.Conflict, different.StatusCode);

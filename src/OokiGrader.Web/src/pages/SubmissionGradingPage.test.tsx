@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -6,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BrowserRouter, Route, Routes } from "../router";
+import { BrowserRouter, Link, Route, Routes } from "../router";
 import { ApiError } from "../lib/api";
 import type {
   SubmissionBulkConfirmResponse,
@@ -107,8 +108,17 @@ describe("SubmissionGradingPage workflow", () => {
     expect(screen.queryByText("ai_pilot_proposal")).not.toBeInTheDocument();
   });
 
+  it("explains why an unsuccessful regrade is still showing the previous results", () => {
+    const workspace = makeWorkspace();
+    workspace.submission.lastRegradeErrorCode = "ai_pricing_snapshot_missing";
+    queryState.data = { workspace, etag: '"12"' };
+    renderPage();
+    expect(screen.getByText("再採点が完了しませんでした")).toBeVisible();
+    expect(screen.getByText(/AIモデルの料金を取得できませんでした/)).toBeVisible();
+  });
+
   it("shows a two-page STEP PDF and follows each result's evidence page", () => {
-    const { container } = renderPage();
+    renderPage();
 
     expect(
       screen.getByRole("heading", { level: 1, name: "理科6年STEPセット1-1" }),
@@ -125,22 +135,8 @@ describe("SubmissionGradingPage workflow", () => {
       expect.stringContaining("#page=2"),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "ページ画像" }));
-    expect(screen.getByAltText("答案の2ページ目")).toHaveAttribute(
-      "src",
-      "/api/v1/review/pages/page-2/content",
-    );
-    expect(
-      container.querySelectorAll(".submission-page-viewer__canvas img"),
-    ).toHaveLength(1);
-    expect(
-      container.querySelectorAll(".submission-page-thumbnails img[loading='lazy']"),
-    ).toHaveLength(2);
-    expect(
-      container.querySelector(
-        "img[src='/api/v1/review/pages/page-1/content']",
-      ),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "答案の表示方法" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "ページ画像" })).not.toBeInTheDocument();
   });
 
   it("autosaves one result through the revision-safe override contract", async () => {
@@ -156,9 +152,7 @@ describe("SubmissionGradingPage workflow", () => {
     fireEvent.change(screen.getByLabelText("点数"), {
       target: { value: "1" },
     });
-    fireEvent.change(screen.getByLabelText(/変更・確認理由/), {
-      target: { value: "partial_credit" },
-    });
+    expect(screen.queryByLabelText(/変更・確認理由/)).not.toBeInTheDocument();
 
     await waitFor(() =>
       expect(apiState.post).toHaveBeenCalledWith(
@@ -168,8 +162,6 @@ describe("SubmissionGradingPage workflow", () => {
           awardedPointsMilli: 1000,
           outcome: "partial",
           transcriptionCorrection: "蒸散",
-          reasonCode: "partial_credit",
-          note: "",
         },
         { idempotencyKey: expect.any(String) },
       ),
@@ -362,12 +354,9 @@ describe("SubmissionGradingPage workflow", () => {
     renderPage();
 
     expect(
-      screen.getByText("答案画像の保存期間が終了しています"),
+      screen.getByText("答案PDFの保存期間が終了しました"),
     ).toBeVisible();
     expect(screen.queryByTitle(/答案PDF/)).not.toBeInTheDocument();
-    expect(
-      screen.getByText("このページの画像は表示できません"),
-    ).toBeVisible();
     expect(screen.getByText("蒸発")).toBeVisible();
   });
 
@@ -475,6 +464,35 @@ describe("SubmissionGradingPage workflow", () => {
     expect(
       screen.getByRole("button", { name: "不正解のみ 1" }),
     ).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+describe("採点画面から戻る", () => {
+  it.each([
+    ["/review?group=t1&studentId=s2", "答案一覧へ戻る"],
+    ["/review?tab=grading&q=理科&questionId=q2&answer=a2", "この問題の答案へ戻る"],
+    ["/sessions/s1?q=紙", "答案受付へ戻る"],
+    ["/results/submission-1", "採点結果へ戻る"],
+  ])("preserves the exact source in browser history and the back link: %s", async (source, label) => {
+    window.history.replaceState(null, "", source);
+    const original = window.location.pathname + window.location.search;
+    render(<BrowserRouter><Routes>
+      <Route path="/submissions/:submissionId/grading" element={<SubmissionGradingPage />} />
+      <Route path="*" element={<Link to="/submissions/submission-1/grading">答案を開く</Link>} />
+    </Routes></BrowserRouter>);
+    fireEvent.click(screen.getByRole("link", { name: "答案を開く" }));
+    expect(await screen.findByRole("link", { name: label })).toHaveAttribute("href", original);
+    await act(async () => { window.history.back(); });
+    expect(await screen.findByText("答案を開く")).toBeVisible();
+    expect(window.location.pathname + window.location.search).toBe(original);
+    await act(async () => { window.history.forward(); });
+    fireEvent.click(await screen.findByRole("link", { name: label }));
+    expect(await screen.findByText("答案を開く")).toBeVisible();
+    expect(window.location.pathname + window.location.search).toBe(original);
+  });
+  it("opens review for a bookmarked worksheet", async () => {
+    renderPage();
+    expect(await screen.findByRole("link", { name: "答案一覧・確認へ戻る" })).toHaveAttribute("href", "/review");
   });
 });
 

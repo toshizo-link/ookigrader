@@ -231,22 +231,21 @@ export function StudentDetailPage() {
           <div className="student-header-actions">
             <StatusBadge status={isInactive ? "retired" : "active"} />
             {canEdit && tab === "profile" && (
-              <DeleteRecordButton label="生徒を削除" title="生徒を削除しますか？"
-                target={`${student.displayName}（${student.studentNumber}）`}
-                description="この生徒を名簿から削除します。この生徒の答案・採点結果・合否履歴もすべて削除し、送信待ちの配信を取り消します。削除後は元に戻せません。"
-                disabled={!student.revision}
-                onDelete={() => api.delete(`/students/${encodeURIComponent(studentId)}`, { etag: `"rev-${student.revision}"` })}
-                onDeleted={() => navigate("/students", { replace: true })} />
+              <>
+                <Button variant="secondary" leadingIcon="edit" onClick={() => setEditing(true)}>
+                  生徒情報を編集
+                </Button>
+                <Button variant="quiet" onClick={() => { setActionError(undefined); setDeactivateOpen(true); }}>
+                  {isInactive ? "在籍中に戻す" : "在籍終了にする"}
+                </Button>
+                <DeleteRecordButton label="生徒を削除" title="生徒を削除しますか？"
+                  target={`${student.displayName}（${student.studentNumber}）`}
+                  description="この生徒を名簿から削除します。この生徒の答案・採点結果・合否履歴もすべて削除し、送信待ちの配信を取り消します。削除後は元に戻せません。"
+                  disabled={!student.revision}
+                  onDelete={() => api.delete(`/students/${encodeURIComponent(studentId)}`, { etag: `"rev-${student.revision}"` })}
+                  onDeleted={() => navigate("/students", { replace: true })} />
+              </>
             )}
-            {canEdit && tab === "profile" ? (
-              <Button
-                variant="secondary"
-                leadingIcon="edit"
-                onClick={() => setEditing(true)}
-              >
-                生徒情報を編集
-              </Button>
-            ) : null}
           </div>
         }
       />
@@ -259,15 +258,7 @@ export function StudentDetailPage() {
       />
 
       {tab === "profile" ? (
-        <ProfileTab
-          student={student}
-          canEdit={canEdit}
-          onEdit={() => setEditing(true)}
-          onToggleActive={() => {
-            setActionError(undefined);
-            setDeactivateOpen(true);
-          }}
-        />
+        <ProfileTab student={student} />
       ) : null}
       {tab === "aliases" ? (
         <AliasesTab
@@ -350,21 +341,10 @@ export function StudentDetailPage() {
   );
 }
 
-function ProfileTab({
-  student,
-  canEdit,
-  onEdit,
-  onToggleActive,
-}: {
-  student: StudentDetail;
-  canEdit: boolean;
-  onEdit: () => void;
-  onToggleActive: () => void;
-}) {
+function ProfileTab({ student }: { student: StudentDetail }) {
   const isInactive =
     student.active === false || student.enrollmentStatus === "inactive";
   return (
-    <div className="detail-grid">
       <Card className="profile-card">
         <div className="profile-card__identity">
           <Avatar name={student.displayName} size="large" />
@@ -413,30 +393,6 @@ function ProfileTab({
           </div>
         ) : null}
       </Card>
-      <aside>
-        <Card className="action-card">
-          <h2>生徒情報の管理</h2>
-          {canEdit ? (
-            <>
-              <Button variant="secondary" leadingIcon="edit" onClick={onEdit}>
-                生徒情報を編集
-              </Button>
-              <button
-                type="button"
-                className="text-danger-button"
-                onClick={onToggleActive}
-              >
-                {isInactive ? "在籍中に戻す" : "在籍終了にする"}
-              </button>
-            </>
-          ) : (
-            <InlineAlert tone="info">
-              <p>このアカウントは閲覧のみ可能です。</p>
-            </InlineAlert>
-          )}
-        </Card>
-      </aside>
-    </div>
   );
 }
 

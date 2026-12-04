@@ -9,6 +9,14 @@ namespace OokiGrader.ProviderContract.Tests;
 
 public sealed class OpenRouterClientTests
 {
+    [Fact]
+    public void FullTemplateHasAnExtendedDeadlineWhileOtherTasksUseTheConfiguredTimeout()
+    {
+        var connection = Connection();
+        Assert.Equal(TimeSpan.FromMinutes(10), connection.RequestTimeout(AiTaskTypes.TemplateExtraction));
+        Assert.Equal(connection.Timeout, connection.RequestTimeout(AiTaskTypes.InitialGrading));
+    }
+
     private const string TestCredential = "sk-or-v1-test-credential";
 
     [Fact]

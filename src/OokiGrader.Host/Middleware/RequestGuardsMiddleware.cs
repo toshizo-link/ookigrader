@@ -1,3 +1,7 @@
+using System.Net.Http.Headers;
+using System.Net.Mime;
+using Microsoft.AspNetCore.Http.Metadata;
+
 namespace OokiGrader.Host.Middleware;
 
 public sealed class RequestGuardsMiddleware(
@@ -49,6 +53,13 @@ public sealed class RequestGuardsMiddleware(
         if (request.ContentLength is null or 0 || request.Path.Value?.EndsWith("/content", StringComparison.Ordinal) == true)
         {
             return false;
+        }
+
+        if (MediaTypeHeaderValue.TryParse(request.ContentType, out var mediaType)
+            && string.Equals(mediaType.MediaType, MediaTypeNames.Application.Pdf, StringComparison.OrdinalIgnoreCase))
+        {
+            var accepts = request.HttpContext.GetEndpoint()?.Metadata.GetMetadata<IAcceptsMetadata>();
+            return accepts?.ContentTypes.Contains(MediaTypeNames.Application.Pdf, StringComparer.OrdinalIgnoreCase) != true;
         }
 
         return request.ContentType is null

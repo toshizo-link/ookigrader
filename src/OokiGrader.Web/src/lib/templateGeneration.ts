@@ -161,6 +161,14 @@ export const templateGenerationApi = {
     );
   },
 
+  regenerateBatch(batchId: string, expectedRowVersion: number) {
+    return api.post(
+      `${BATCHES_PATH}/${encodeURIComponent(batchId)}/retry`,
+      { expectedRowVersion, replaceAll: true },
+      { idempotencyKey: newIdempotencyKey() },
+    );
+  },
+
   async cancelBatch(
     batchId: string,
     expectedRowVersion: number,
@@ -460,7 +468,18 @@ export function deterministicPlanMessage(
   }
 }
 
+const priceUnavailable = "モデルの料金を取得できませんでした。OpenRouterの接続とモデルIDを確認して、再試行してください。";
+const budgetExceeded = "今回の処理に必要な金額を含めるとAI利用上限を超えます。「設定」のAI予算を確認してください。";
+
 const aiFailureMessages: Record<string, string> = {
+  COST_RESERVATION_FAILED: "AI利用料を事前に見積もれませんでした。「設定」でAI接続と利用上限を確認して、再試行してください。",
+  AI_PRICING_UNAVAILABLE: priceUnavailable,
+  ai_pricing_snapshot_missing: priceUnavailable,
+  ai_adjudication_pricing_snapshot_missing: priceUnavailable,
+  ai_budget_hard_limit: budgetExceeded,
+  ai_adjudication_budget_hard_limit: budgetExceeded,
+  AI_DAILY_BUDGET_LIMIT: "今回の処理に必要な金額を含めると、1日のAI利用上限を超えます。上限を見直すか、翌日以降に再試行してください。",
+  AI_MONTHLY_BUDGET_LIMIT: "今回の処理に必要な金額を含めると、月のAI利用上限を超えます。上限を見直すか、翌月以降に再試行してください。",
   AI_PROFILE_MISSING: "ひな形作成に使用できるAI設定がありません。管理者が「管理」→「AI設定」で接続を確認してから再試行してください。",
   AI_PROVIDER_UNAVAILABLE: "AIサービスを利用できませんでした。時間を置いて失敗した項目だけ再試行してください。",
   AI_SERVICE_BUSY: "AIサービス側で処理を完了できませんでした。少し時間を置いて再試行してください。",

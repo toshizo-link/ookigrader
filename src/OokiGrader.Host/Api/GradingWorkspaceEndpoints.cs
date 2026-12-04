@@ -4,14 +4,16 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using OokiGrader.Application.Abstractions;
 using OokiGrader.Application.Identifiers;
+using OokiGrader.Host.Jobs;
 using OokiGrader.Infrastructure.Persistence;
 using OokiGrader.Infrastructure.Persistence.Entities;
+using OokiGrader.Preprocessing;
 
 namespace OokiGrader.Host.Api;
 
 public static partial class ResultsEndpoints
 {
-    private const int MaximumBulkConfirmationItems = 300;
+    internal const int MaximumBulkConfirmationItems = 300;
 
     private static async Task<IResult> GetGradingWorkspace(
         string submissionId,
@@ -100,7 +102,7 @@ public static partial class ResultsEndpoints
                 run.QuestionResults,
                 cancellationToken)
             .ConfigureAwait(false);
-        var mutable = submission.TestSession.State != "archived"
+        var mutable = submission.PendingRegradeId is null && submission.TestSession.State != "archived"
             && submission.FinalizedAt is null
             && submission.VoidedAt is null
             && run.FinalizedAt is null
@@ -176,7 +178,7 @@ public static partial class ResultsEndpoints
                     reason = revision.ReasonCode ?? result.ReasonCode,
                     result.Explanation,
                     result.ConfidenceBasisPoints,
-                    kanjiRequired = !result.Question.AllowNonKanji,
+                    kanjiRequired = QuestionEntityDomainMapper.RequiresKanji(result.Question),
                     result.Question.RequiresCompleteAnswer,
                     result.Question.AnswerOrderInsensitive,
                     result.ReviewRequired,
@@ -189,6 +191,20 @@ public static partial class ResultsEndpoints
             .ToArray();
         var session = submission.TestSession;
         var template = session.TemplateVersion.TestTemplate;
+        string? lastRegradeErrorCode = null;
+        if (submission.PendingRegradeId is null)
+        {
+            var jobPrefix = $"submission:{submission.Id}:gemini-analyze:";
+            var lastJob = await db.BackgroundJobs.AsNoTracking()
+                .Where(job => job.Type == AiInitialGradingJobWorker.JobType
+                    && job.DeduplicationKey.StartsWith(jobPrefix)
+                    && job.CreatedAt >= run.CreatedAt
+                    && job.PayloadJson.Contains("\"regradeId\":\""))
+                .OrderByDescending(job => job.CreatedAt).ThenByDescending(job => job.Id)
+                .Select(job => new { job.State, job.ErrorCode })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (lastJob?.State is "failed" or "blocked") lastRegradeErrorCode = lastJob.ErrorCode;
+        }
 
         context.Response.Headers.CacheControl = "private, no-store";
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -207,6 +223,7 @@ public static partial class ResultsEndpoints
                 submission.ScanDeletedAt,
                 submission.ScanDeletionReason,
                 submission.FinalizedAt,
+                lastRegradeErrorCode,
             },
             session = new
             {
@@ -241,7 +258,7 @@ public static partial class ResultsEndpoints
                     submission.AssignedStudent.GradeLabel,
                 },
             gradingRun = WorkspaceRunSummary(run),
-            originalPdf = originalPdf is null
+            originalPdf = originalPdf is null && !CanBuildAnswerPdf(submission, submission.Pages)
                 ? null
                 : new
                 {
@@ -295,12 +312,11 @@ public static partial class ResultsEndpoints
             .ConfigureAwait(false);
         if (pdf is null)
         {
-            return ApiHelpers.Problem(
-                context,
-                StatusCodes.Status410Gone,
-                "SUBMISSION_PDF_UNAVAILABLE",
-                "元の答案PDFを表示できません",
-                "保存期間または保存領域を管理者に確認してください。");
+            var pages = await db.SubmissionPages.AsNoTracking()
+                .Include(page => page.NormalizedFileReference).ThenInclude(reference => reference.FileObject)
+                .Where(page => page.SubmissionId == submission.Id).OrderBy(page => page.PageNumber)
+                .ToArrayAsync(cancellationToken);
+            return await BuildAnswerPdfAsync(submission, pages, context, contentStore, cancellationToken);
         }
 
         var fileObject = pdf.FileObject;
@@ -334,6 +350,60 @@ public static partial class ResultsEndpoints
             lastModified: fileObject.VerifiedAt,
             entityTag: null,
             enableRangeProcessing: true);
+    }
+
+    private static bool CanBuildAnswerPdf(SubmissionEntity submission, ICollection<SubmissionPageEntity> pages)
+    {
+        if (submission.ScanPayloadState != "scan_available" || pages.Count == 0 ||
+            (submission.PageCount is int expected && expected != pages.Count)) return false;
+        var limits = new PreprocessingOptions();
+        return pages.Count <= limits.MaxPages
+            && pages.All(page => page.SubmissionId == submission.Id && page.PageNumber >= 1 && page.PageNumber <= pages.Count
+                && IsAvailableNormalizedPage(page)
+                && page.NormalizedFileReference.FileObject.ManagedScanBytes
+                && page.WidthPixels > 0 && page.WidthPixels <= limits.MaxDimensionPixels
+                && page.HeightPixels > 0 && page.HeightPixels <= limits.MaxDimensionPixels
+                && (long)page.WidthPixels * page.HeightPixels <= limits.MaxPixelsPerPage)
+            && pages.Sum(page => (long)page.WidthPixels * page.HeightPixels) <= limits.MaxTotalPixels
+            && pages.Sum(page => (decimal)page.NormalizedFileReference.FileObject.Bytes) <= limits.MaxNormalizedArtifactBytes;
+    }
+
+    private static async Task<IResult> BuildAnswerPdfAsync(SubmissionEntity submission, SubmissionPageEntity[] pages,
+        HttpContext context, IContentStore contentStore, CancellationToken cancellationToken)
+    {
+        IResult Unavailable() => ApiHelpers.Problem(context, StatusCodes.Status410Gone,
+            "SUBMISSION_PDF_UNAVAILABLE", "答案PDFを表示できません", "答案の画像をすべて読み込めませんでした。");
+        if (!CanBuildAnswerPdf(submission, pages)) return Unavailable();
+
+        var pdf = PreprocessedDocumentEncoder.CreateTemporaryPdfStream();
+        try
+        {
+            using (var writer = PreprocessedDocumentEncoder.CreatePdfWriter(pdf))
+            {
+                foreach (var page in pages)
+                {
+                    var file = page.NormalizedFileReference.FileObject;
+                    var locator = new ContentObjectLocator(ContentStorageClass.ManagedScanDerived, file.Sha256, file.Bytes, file.Extension);
+                    await using var source = await contentStore.OpenReadAsync(locator, cancellationToken);
+                    // Stored page records hold dimensions in pixels. Use the normal scan DPI for the PDF page size.
+                    writer.AppendImagePage(source, page.PageNumber, page.WidthPixels, page.HeightPixels, 300, 300, cancellationToken);
+                }
+                writer.Complete(cancellationToken);
+            }
+            pdf.Position = 0;
+            context.Response.Headers.ContentDisposition = "inline; filename=\"answer.pdf\"";
+            return Results.File(pdf, "application/pdf");
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or PreprocessingException)
+        {
+            await pdf.DisposeAsync();
+            return Unavailable();
+        }
+        catch
+        {
+            await pdf.DisposeAsync();
+            throw;
+        }
     }
 
     private static async Task<IResult> GetSubmissionPageThumbnail(
@@ -408,6 +478,19 @@ public static partial class ResultsEndpoints
             enableRangeProcessing: true);
     }
 
+    internal static async Task<IResult> ConfirmGroupPaper(string submissionId, long revision, string runId, long runRevision,
+        int expectedQuestions, HttpContext context, OokiGraderDbContext db, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        var items = await db.QuestionResults.AsNoTracking()
+            .Where(q => q.GradingRunId == runId && q.GradingRun.SubmissionId == submissionId && q.ReviewRequired && q.ReviewStatus != "resolved")
+            .Select(q => new ConfirmUnresolvedResultItem(q.Id,
+                q.Revisions.Where(r => r.Id == q.CurrentRevisionId).Select(r => r.RevisionNumber).Single()))
+            .ToListAsync(cancellationToken);
+        if (items.Count != expectedQuestions || items.Count == 0) return Results.Conflict();
+        return await ConfirmUnresolvedResults(submissionId, context, context.User,
+            new(revision, runId, runRevision, items), db, clock, cancellationToken);
+    }
+
     private static async Task<IResult> ConfirmUnresolvedResults(
         string submissionId,
         HttpContext context,
@@ -444,6 +527,7 @@ public static partial class ResultsEndpoints
             return ArchivedSessionReadOnly(context);
         }
 
+        if (submission.PendingRegradeId is not null) return Regrading(context);
         if (submission.FinalizedAt is not null
             || submission.State == "finalized")
         {
@@ -916,7 +1000,7 @@ public static partial class ResultsEndpoints
             : null;
     }
 
-    private static bool IsAvailableNormalizedPage(SubmissionPageEntity page)
+    internal static bool IsAvailableNormalizedPage(SubmissionPageEntity page)
     {
         var reference = page.NormalizedFileReference;
         var fileObject = reference.FileObject;

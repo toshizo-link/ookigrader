@@ -37,6 +37,34 @@ namespace OokiGrader.IntegrationTests;
 public sealed class BulkTranscriptExportTests
 {
     [Fact]
+    public async Task MatrixPdfContainsOnlyTheFilteredStudentNumberTitleAndThresholdResult()
+    {
+        await using var app = await BulkExportTestApplication.CreateAsync();
+        await app.SeedFinalizedResultAsync("S-101", "非公開生徒名", "電流と電磁石", new DateOnly(2026, 8, 11),
+            subject: "理科", classLabel: "非公開クラス", earnedPoints: 500);
+        await app.SeedFinalizedResultAsync("S-202", "他教科の生徒", "平安時代", new DateOnly(2026, 8, 12), subject: "社会");
+        const string path = "/api/v1/reports/pass-fail-matrix/pdf";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.SendAsync(HttpMethod.Get, path, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.SendAsync(HttpMethod.Get, path, "scanOperator")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await app.SendAsync(HttpMethod.Get, path + "?from=2027-01-01", "teacher")).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await app.SendAsync(HttpMethod.Get, path + "?passMarkBasisPoints=10001", "teacher")).StatusCode);
+        foreach (var (mark, expected) in new[] { (5000, "合格"), (5001, "不合格") })
+        {
+            using var response = await app.SendAsync(HttpMethod.Get,
+                path + $"?subject={Uri.EscapeDataString("理科")}&passMarkBasisPoints={mark}", "readOnlyReviewer");
+            response.EnsureSuccessStatusCode();
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Equal("application/pdf", response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("合否表.pdf", response.Content.Headers.ContentDisposition?.FileNameStar);
+            using var document = UglyToad.PdfPig.PdfDocument.Open(await response.Content.ReadAsByteArrayAsync());
+            Assert.Equal(1, document.NumberOfPages);
+            var text = string.Concat(document.GetPage(1).Letters.Select(letter => letter.Value));
+            Assert.Equal("生徒番号電流と電磁石S-101" + expected, text);
+            Assert.Null(document.Information.CreationDate);
+        }
+    }
+
+    [Fact]
     public async Task CancelledArchiveCompletionReleasesTemporaryFileHandle()
     {
         var path = Path.Combine(
@@ -762,6 +790,7 @@ public sealed class BulkTranscriptExportTests
                         {
                             endpoints.MapSubmissionsEndpoints();
                             endpoints.MapBulkTranscriptExportEndpoints();
+                            endpoints.MapReportsEndpoints();
                         });
                     });
                 });
@@ -905,7 +934,8 @@ public sealed class BulkTranscriptExportTests
             string? subject = null,
             string? category = null,
             string? course = null,
-            string? classLabel = null)
+            string? classLabel = null,
+            long earnedPoints = 1_000)
         {
             var now = DateTimeOffset.UtcNow;
             await using var db = await CreateDbAsync();
@@ -1015,7 +1045,7 @@ public sealed class BulkTranscriptExportTests
                 State = finalized ? "finalized" : "needs_grade_review",
                 PipelineVersion = "test-v1",
                 CanonicalInputManifestHash = new string('b', 64),
-                EarnedPointsMilli = 1_000,
+                EarnedPointsMilli = earnedPoints,
                 PossiblePointsMilli = 1_000,
                 ResultSourceRevision = 1,
                 CreatedAt = now,

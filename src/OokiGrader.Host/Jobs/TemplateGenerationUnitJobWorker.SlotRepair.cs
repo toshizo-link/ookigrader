@@ -64,6 +64,7 @@ public sealed partial class TemplateGenerationUnitJobWorker
                 break;
             }
             catch (UnitJobException error) when (error.ErrorCode is "COST_RESERVATION_FAILED"
+                or "AI_PRICING_UNAVAILABLE" or "AI_DAILY_BUDGET_LIMIT" or "AI_MONTHLY_BUDGET_LIMIT"
                 or "AI_GENERATION_INTERRUPTED" or "SLOT_REPAIR_STOPPED")
             {
                 break;

@@ -97,6 +97,33 @@ public sealed partial class SchoolManagerAutomationTests
     }
 
     [Theory]
+    [InlineData("sent")]
+    [InlineData("sending")]
+    [InlineData("unknown")]
+    public async Task RegradeNeverAutomaticallySendsAnotherCopyToAPreviousRecipient(string deliveryState)
+    {
+        await using var fixture = await AutomationFixture.CreateAsync();
+        await fixture.ConfigureAsync(dryRun: true);
+        var submissionId = await fixture.SeedFinalizedResultAsync();
+        Assert.True(await fixture.ResultPlanner.ProcessNextAsync());
+        await using var db = await fixture.CreateDbContextAsync();
+        var delivery = await db.GuardianDeliveries.SingleAsync(x => x.SubmissionId == submissionId);
+        var run = await db.GradingRuns.SingleAsync(x => x.SubmissionId == submissionId);
+        delivery.State = deliveryState == "unknown" ? "failed" : deliveryState;
+        if (deliveryState == "sent")
+        {
+            delivery.SentAt = fixture.Now;
+            delivery.SchoolManagerThreadId = "test-thread";
+        }
+        if (deliveryState == "unknown") delivery.LastErrorCode = "message_send_outcome_unknown";
+        run.Reason = "teacher_regrade";
+        run.ResultSourceRevision++;
+        await db.SaveChangesAsync();
+        Assert.False(await fixture.ResultPlanner.ProcessNextAsync());
+        Assert.Equal(1, await db.GuardianDeliveries.CountAsync());
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task RefinalizedResultWithCorrectedSourceQueuesOneNewDelivery(bool pollWhileOpen)

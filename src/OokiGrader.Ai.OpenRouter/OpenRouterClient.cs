@@ -41,7 +41,7 @@ public sealed partial class OpenRouterClient(HttpClient httpClient)
 
         using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken);
-        linkedCancellation.CancelAfter(connection.Timeout);
+        linkedCancellation.CancelAfter(connection.RequestTimeout(request.TaskType));
         var started = Stopwatch.GetTimestamp();
 
         try

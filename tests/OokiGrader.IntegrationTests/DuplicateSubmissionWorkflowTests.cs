@@ -411,6 +411,39 @@ public sealed partial class DuplicateSubmissionWorkflowTests
     }
 
     [Fact]
+    public async Task ReviewGroupsCountPapersAcrossTheScopeAndSeparateUnassignedStudents()
+    {
+        await using var application = await DuplicateTestApplication.CreateAsync();
+        var graph = await application.SeedAsync();
+        await application.WithDatabaseAsync(async db =>
+        {
+            var assigned = await db.Submissions.SingleAsync(s => s.Id == graph.ExistingSubmissionId);
+            assigned.State = "needs_grade_review";
+            var unknown = await db.Submissions.SingleAsync(s => s.Id == graph.PendingSubmissionId);
+            unknown.State = "needs_name_review";
+            await db.SaveChangesAsync();
+        });
+        var templates = await application.GetAsync("/api/v1/review/groups?groupBy=template");
+        templates.EnsureSuccessStatusCode();
+        var template = Assert.Single((await templates.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("items").EnumerateArray());
+        Assert.Equal(2, template.GetProperty("submissionCount").GetInt32());
+        Assert.Equal(1, template.GetProperty("needsNameReview").GetInt32());
+        Assert.Equal(1, template.GetProperty("needsGradeReview").GetInt32());
+        var templateId = template.GetProperty("groupId").GetString();
+        var students = await application.GetAsync($"/api/v1/review/groups?groupBy=student&templateId={templateId}");
+        students.EnsureSuccessStatusCode();
+        var rows = (await students.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, row => row.GetProperty("studentNumber").GetString() == "S-001");
+        Assert.Contains(rows, row => row.GetProperty("groupId").ValueKind == JsonValueKind.Null);
+        var sheets = await application.GetAsync($"/api/v1/submissions?state=reviewQueue&templateId={templateId}&assigned=false");
+        sheets.EnsureSuccessStatusCode();
+        Assert.Equal(graph.PendingSubmissionId, Assert.Single((await sheets.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
+    }
+
+    [Fact]
     public async Task ArchivedSessionWorkIsExcludedFromReviewAndFinalizeQueues()
     {
         await using var application = await DuplicateTestApplication.CreateAsync();
@@ -456,6 +489,9 @@ public sealed partial class DuplicateSubmissionWorkflowTests
         Assert.Equal(HttpStatusCode.OK, finalizeQueue.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, finalizeMutation.StatusCode);
         Assert.Equal(HttpStatusCode.OK, historicalSubmission.StatusCode);
+        var historicalBody = await historicalSubmission.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains(historicalBody.GetProperty("finalizationChecks").EnumerateArray(), check =>
+            check.GetProperty("key").GetString() == "sessionActive" && !check.GetProperty("passed").GetBoolean());
         var countsBody = await counts.Content.ReadFromJsonAsync<JsonElement>();
         var nameBody = await nameQueue.Content.ReadFromJsonAsync<JsonElement>();
         var finalizeBody = await finalizeQueue.Content.ReadFromJsonAsync<JsonElement>();

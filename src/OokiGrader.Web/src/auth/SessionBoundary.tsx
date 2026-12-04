@@ -1,7 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "../lib/api";
 import { Button, ErrorState, Field, InlineAlert } from "../components/ui";
-import { Icon } from "../components/Icon";
 import { useSession } from "./SessionContext";
 
 export function SessionBoundary({ children }: { children: ReactNode }) {
@@ -306,10 +305,6 @@ function SignIn() {
             {submitting ? "確認しています…" : "ログイン"}
           </Button>
         </form>
-        <div className="auth-security">
-          <Icon name="lock" size={17} />
-          <span>通信とデータは学校内のホストで保護されています</span>
-        </div>
       </main>
     </div>
   );

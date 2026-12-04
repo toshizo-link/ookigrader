@@ -821,9 +821,6 @@ public sealed partial class SubmissionPreprocessingWorker : BackgroundService
         }
 
         var bundle = _promptCatalog.GetRequired(AiTaskTypes.InitialGrading);
-        var geminiEnabled = _configuration.GetValue(
-            "Features:Ai.GeminiDirect",
-            false);
         var openRouterEnabled = _configuration.GetValue(
             "Features:Ai.OpenRouter",
             false);
@@ -842,10 +839,8 @@ public sealed partial class SubmissionPreprocessingWorker : BackgroundService
                     == item.AiConnection.CredentialRevision
                 && item.AiConnection.State == "active"
                 && item.AiConnection.LastCapabilityProbeState == "passed"
-                && ((item.AiConnection.Provider == AiProviders.GeminiDirect
-                        && geminiEnabled)
-                    || (item.AiConnection.Provider == AiProviders.OpenRouter
-                        && openRouterEnabled)))
+                && item.AiConnection.Provider == AiProviders.OpenRouter
+                    && openRouterEnabled)
             .OrderByDescending(item => item.ActivatedAt)
             .ThenBy(item => item.Id)
             .FirstOrDefaultAsync(cancellationToken)
@@ -858,7 +853,7 @@ public sealed partial class SubmissionPreprocessingWorker : BackgroundService
         var session = await db.TestSessions
             .AsNoTracking()
             .Where(item => item.Id == submission.TestSessionId)
-            .Select(item => new { item.TemplateVersionId, item.GradingMode })
+            .Select(item => new { item.TemplateVersionId })
             .SingleAsync(cancellationToken)
             .ConfigureAwait(false);
         var manifestHash = submission.PreprocessingManifestHash!;
@@ -888,7 +883,7 @@ public sealed partial class SubmissionPreprocessingWorker : BackgroundService
             {
                 submissionId = submission.Id,
                 templateVersionId = session.TemplateVersionId,
-                gradingMode = session.GradingMode,
+                gradingMode = "standard",
                 manifestHash,
             }),
             State = "queued",

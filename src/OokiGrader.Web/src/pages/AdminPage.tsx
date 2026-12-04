@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRuntimeCapabilities } from "../hooks/useRuntimeCapabilities";
 import { useSearchParams } from "../router";
 import { SchoolManagerMessageTemplates } from "./SchoolManagerMessageTemplates";
-import { SchoolManagerDeliveryWarnings } from "./SchoolManagerDeliveryWarnings";
+import { SchoolManagerDeliveryPanel } from "./SchoolManagerDeliveryPanel";
 import { Icon } from "../components/Icon";
 import {
   Badge,
@@ -76,20 +76,9 @@ interface AiCapabilityProbeResult {
   checkedAt?: string;
 }
 
-const geminiDefaultModel = "gemini-3.8-flash";
 const openRouterDefaultModel = "anthropic/claude-haiku-5.5";
 const terraModel = "openai/gpt-6.1-terra";
 const deepSeekV4FlashModel = "deepseek/deepseek-v4-flash";
-const retainedBatchOutputCode = "gemini_batch_probe_provider_managed_output";
-const retainedBatchOutputNotice = "確認用の出力ファイルはGemini側に残っています。";
-const temporaryGeminiProbeErrors: Record<string, string> = {
-  gemini_rate_limited: "Gemini APIの利用上限に達しました。",
-  gemini_provider_unavailable: "Gemini側の一時エラーで接続を確認できませんでした。",
-  gemini_internal_error: "Gemini側の一時エラーで接続を確認できませんでした。",
-  gemini_timeout: "Geminiの応答が確認時間内に届きませんでした。",
-  gemini_network_error: "Geminiとの通信が途切れました。",
-};
-
 interface AiTaskProfile {
   id: string;
   name: string;
@@ -111,6 +100,7 @@ interface AiTaskProfile {
 
 interface AiBudget {
   id: string;
+  defaults?: Pick<AiBudget, "dailyWarningUsdMicros" | "dailyHardUsdMicros" | "monthlyWarningUsdMicros" | "monthlyHardUsdMicros">;
   dailyWarningUsdMicros: number;
   dailyHardUsdMicros: number;
   monthlyWarningUsdMicros: number;
@@ -136,22 +126,10 @@ interface AiUsage {
   }[];
 }
 
-interface AiPricingSnapshot {
-  id: string;
-  provider: string;
-  modelId: string;
-  inputUsdMicrosPerMillionTokens: number;
-  outputUsdMicrosPerMillionTokens: number;
-  thinkingUsdMicrosPerMillionTokens: number;
-  sourceUrl: string;
-  effectiveAt: string;
-  capturedAt: string;
-}
-
 interface AiLatencyMetrics {
   sampleCount: number;
-  averageMilliseconds: number | null;
-  p95Milliseconds: number | null;
+  averageMilliseconds?: number | null;
+  p95Milliseconds?: number | null;
 }
 
 interface AiMetrics {
@@ -192,7 +170,7 @@ interface AiMetrics {
       available: boolean;
       reviewedQuestionCount: number;
       correctedQuestionCount: number;
-      rateBasisPoints: number | null;
+      rateBasisPoints?: number | null;
     };
   };
   stateCounts: {
@@ -279,7 +257,7 @@ export function AdminPage() {
     requested || "",
   )
     ? (requested as AdminTab)
-    : "health";
+    : "school-manager";
   const health = useApiQuery<AdminHealth>(
     "admin-health",
     (signal) => api.get("/admin/health", undefined, signal),
@@ -322,13 +300,7 @@ export function AdminPage() {
   );
   const aiMetrics = useApiQuery<AiMetrics>(
     "admin-ai-metrics",
-    (signal) => api.get("/admin/ai-metrics", { days: 30 }, signal),
-    tab === "ai",
-  );
-  const aiPricing = useApiQuery<PagedResponse<AiPricingSnapshot>>(
-    "admin-ai-pricing",
-    async (signal) =>
-      asPaged(await api.get("/admin/pricing-snapshots", undefined, signal)),
+    (signal) => api.get("/admin/ai-metrics", { days: 30, provider: "openRouter" }, signal),
     tab === "ai",
   );
   const backups = useApiQuery<BackupListResponse>(
@@ -358,9 +330,7 @@ export function AdminPage() {
   return (
     <div className="page admin-page">
       <PageHeader
-        eyebrow="システム管理"
-        title="管理"
-        description="AI接続、職員アカウント、保存容量を管理します。"
+        title="設定"
         actions={
           health.data?.maintenanceMode ? (
             <Badge tone="warning">メンテナンスモード</Badge>
@@ -372,14 +342,10 @@ export function AdminPage() {
         onChange={setTab}
         label="管理項目"
         tabs={[
-          { value: "health", label: "システム状態" },
-          { value: "ai", label: "AI設定" },
           { value: "school-manager", label: "スクマネ配信" },
-          {
-            value: "staff",
-            label: "職員アカウント",
-            count: staff.data?.totalApproximate,
-          },
+          { value: "staff", label: "職員アカウント", count: staff.data?.totalApproximate },
+          { value: "ai", label: "AI設定" },
+          { value: "health", label: "システム状態" },
           { value: "storage", label: "保存容量" },
           { value: "jobs", label: "処理状況" },
         ]}
@@ -398,15 +364,14 @@ export function AdminPage() {
           budget={aiBudget}
           usage={aiUsage}
           metrics={aiMetrics}
-          pricing={aiPricing}
         />
       ) : null}
       {tab === "staff" ? <StaffView query={staff} roles={roles} /> : null}
       {tab === "school-manager" ? (
-        <>
-          <SchoolManagerDeliveryWarnings />
+        <div className="stack school-manager-settings">
+          <SchoolManagerDeliveryPanel />
           <SchoolManagerMessageTemplates />
-        </>
+        </div>
       ) : null}
       {tab === "storage" ? <StorageView query={storage} /> : null}
       {tab === "jobs" ? <JobsView query={jobs} /> : null}
@@ -669,7 +634,7 @@ function StaffView({
                     </td>
                     <td>{formatDateTime(account.lastLoginAt)}</td>
                     <td>
-                      <div className="row-actions">
+                      <div className="row-actions staff-account-actions">
                         <Button
                           size="small"
                           variant="secondary"
@@ -915,7 +880,6 @@ function AiConfigurationView({
   budget,
   usage,
   metrics,
-  pricing,
 }: {
   connections: ReturnType<
     typeof useApiQuery<PagedResponse<AiConnection>>
@@ -926,16 +890,10 @@ function AiConfigurationView({
   budget: ReturnType<typeof useApiQuery<AiBudget>>;
   usage: ReturnType<typeof useApiQuery<AiUsage>>;
   metrics: ReturnType<typeof useApiQuery<AiMetrics>>;
-  pricing: ReturnType<
-    typeof useApiQuery<PagedResponse<AiPricingSnapshot>>
-  >;
 }) {
   const capabilities = useRuntimeCapabilities();
   const openRouterEnabled = capabilities.data?.ai.openRouterEnabled !== false;
   const connectionItems = connections.data?.items ?? [];
-  const geminiConnection = connectionItems.find(
-    (item) => item.provider === "geminiDirect",
-  );
   const openRouterConnection = connectionItems.find(
     (item) => item.provider === "openRouter",
   );
@@ -949,7 +907,6 @@ function AiConfigurationView({
   const [timeoutSeconds, setTimeoutSeconds] = useState("300");
   const [concurrencyLimit, setConcurrencyLimit] = useState("2");
   const [probingConnectionId, setProbingConnectionId] = useState<string>();
-  const [probingBatch, setProbingBatch] = useState(false);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
@@ -960,10 +917,10 @@ function AiConfigurationView({
   ) {
     setApiKey("");
     setModelId(
-      connection?.modelId || defaultModelForProvider(provider),
+      connection?.modelId || capabilities.data?.ai.modelId || openRouterDefaultModel,
     );
     setInitialGradingMediaResolution(connection?.initialGradingMediaResolution ?? "medium");
-    setTimeoutSeconds(String(connection?.timeoutSeconds ?? (provider === "openRouter" ? 300 : 75)));
+    setTimeoutSeconds(String(connection?.timeoutSeconds ?? 300));
     setConcurrencyLimit(String(connection?.concurrencyLimit ?? 2));
     setError(undefined);
     setConnectionEditor({ provider, connection });
@@ -973,14 +930,6 @@ function AiConfigurationView({
     if (working) return;
     setApiKey("");
     setConnectionEditor(undefined);
-    setError(undefined);
-  }
-
-  function selectConnectionProvider(provider: AiProvider) {
-    if (connectionEditor?.connection) return;
-    setConnectionEditor({ provider });
-    setModelId(defaultModelForProvider(provider));
-    setTimeoutSeconds(provider === "openRouter" ? "300" : "75");
     setError(undefined);
   }
 
@@ -1059,23 +1008,9 @@ function AiConfigurationView({
         result.structuredOutput &&
         result.usageMetadata
       ) {
-        setMessage(
-          connection.provider === "geminiDirect"
-            ? "Geminiとの接続を確認しました。ひな形作成と通常採点を利用できます。"
-            : "OpenRouterとの接続を確認しました。使用中のモデルは「利用中のAI機能」で確認できます。",
-        );
-      } else if (isDeepSeekV4Flash(connection.modelId)) {
-        setError(
-          "DeepSeek V4 Flash / 0731 はテキスト専用です。画像入力を使うOoki Graderでは、接続確認により利用不可としてブロックされました。",
-        );
+        setMessage("OpenRouterとの接続を確認しました。");
       } else {
-        const temporary = result.safeErrorCode && temporaryGeminiProbeErrors[result.safeErrorCode];
-        const code = result.safeErrorCode
-          ? `（${result.safeErrorCode}）`
-          : "";
-        setError(temporary
-          ? temporary + (result.previousConfigurationRetained ? "前回確認できた接続設定を引き続き使います。" : "時間を置いて再確認してください。")
-          : `${aiProviderLabel(connection.provider)}の認証・モデル・画像入力・構造化出力・使用量情報をすべて確認できないため利用できません${code}。`);
+        setError("接続を確認できませんでした。APIキーとモデルの画像入力対応を確認してください。");
       }
       connections.reload();
       profiles.reload();
@@ -1094,60 +1029,7 @@ function AiConfigurationView({
   }
 
   const connectionLoading = connections.status === "loading";
-  async function probeBatch(connection: AiConnection) {
-    if (working) return;
-    setWorking(true);
-    setProbingBatch(true);
-    setMessage(undefined);
-    setError(undefined);
-    try {
-      const result = await api.post<{
-        state: string;
-        safeErrorCode?: string;
-        cleanupSucceeded: boolean;
-      }>(`/admin/ai-connections/${encodeURIComponent(connection.id)}:test-batch`, {});
-      const retainedOutput = result.safeErrorCode === retainedBatchOutputCode;
-      if (result.state === "passed" && (result.cleanupSucceeded || retainedOutput)) {
-        const notice = retainedOutput ? ` ${retainedBatchOutputNotice}` : "";
-        setMessage(`Batch接続を確認しました。新しいテスト実施では、まとめ採点が最初に選択されます。${notice}`);
-      } else {
-        const detail = result.cleanupSucceeded ? "" : " 確認用データの削除状況をGemini側で確認してください。";
-        const code = result.safeErrorCode ? `（${result.safeErrorCode}）` : "";
-        setError(`Batch接続を確認できませんでした${code}。${detail}`);
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Batch接続を確認できませんでした。");
-    } finally {
-      connections.reload();
-      setProbingBatch(false);
-      setWorking(false);
-    }
-  }
   const profileItems = profiles.data?.items ?? [];
-  const gradingConnectionId = profileItems.find((profile) => profile.active && profile.taskType === "initialGrading")?.connectionId;
-  const primaryProvider = !openRouterEnabled ? "geminiDirect"
-    : connectionItems.find((connection) => connection.id === gradingConnectionId)?.provider
-      ?? (geminiConnection && !openRouterConnection ? "geminiDirect" : "openRouter");
-  const alternateProvider = primaryProvider === "openRouter" ? "geminiDirect" : "openRouter";
-
-  function connectionCard(provider: AiProvider) {
-    const connection = provider === "openRouter" ? openRouterConnection : geminiConnection;
-    return (
-      <AiConnectionCard
-        provider={provider}
-        connection={connection}
-        loading={connectionLoading}
-        loadError={connections.status === "error" ? connections.error : undefined}
-        working={working}
-        probing={Boolean(connection && probingConnectionId === connection.id)}
-        onRetry={connections.reload}
-        onEdit={() => openConnectionEditor(provider, connection)}
-        onProbe={probeConnection}
-        onProbeBatch={provider === "geminiDirect" ? probeBatch : undefined}
-        probingBatch={probingBatch}
-      />
-    );
-  }
   const aiTasks = [
     "templateExtraction",
     "nameTranscription",
@@ -1155,7 +1037,7 @@ function AiConfigurationView({
   ];
 
   return (
-    <div className="stack">
+    <div className="stack ai-settings">
       {message ? (
         <InlineAlert tone="success">
           <p>{message}</p>
@@ -1166,29 +1048,17 @@ function AiConfigurationView({
           <p>{error}</p>
         </InlineAlert>
       ) : null}
-      <InlineAlert tone="info">
-        <p>
-          ひな形作成と採点に使うAIを設定します。AIの結果は、受付開始・答案確定前に先生が確認できます。
-        </p>
-        {primaryProvider === "geminiDirect" && geminiConnection?.modelId === "gemini-3.8-flash" ? (
-          <p>
-            ひな形作成と採点にはGemini 3.8 Flashを使います。氏名だけを読み取る場合は3.5 Flash-Liteを使います。
-            3.8の利用上限に達すると3.5で処理を続け、上限の解除後は自動で3.8に戻ります。
-            実際に使用したモデルはAI使用履歴で確認できます。
-          </p>
-        ) : null}
-      </InlineAlert>
-
-      <div className="admin-two-column">
-        {connectionCard(primaryProvider)}
+      <div className="admin-two-column ai-overview">
+        <AiConnectionCard connection={openRouterConnection} loading={connectionLoading}
+          loadError={connections.status === "error" ? connections.error : undefined}
+          working={working || !openRouterEnabled} probing={Boolean(probingConnectionId)}
+          onRetry={connections.reload} onEdit={() => openConnectionEditor("openRouter", openRouterConnection)}
+          onProbe={probeConnection} />
 
         <Card>
           <div className="card__header">
             <div>
-              <h2>直近30日のAI使用量</h2>
-              <p>
-                Geminiはトークン数と固定価格スナップショット、OpenRouterは返却された実費で集計します。
-              </p>
+              <h2>OpenRouterの使用量（直近30日）</h2>
             </div>
           </div>
           {usage.status === "loading" ? (
@@ -1196,52 +1066,15 @@ function AiConfigurationView({
           ) : usage.status === "error" || !usage.data ? (
             <ErrorState error={usage.error} onRetry={usage.reload} compact />
           ) : (
-            <div className="stack">
-              <dl className="definition-grid definition-grid--compact">
-                <div>
-                  <dt>リクエスト</dt>
-                  <dd>{usage.data.requestCount}件</dd>
-                </div>
-                <div>
-                  <dt>推定費用</dt>
-                  <dd>{formatUsdMicros(usage.data.estimatedUsdMicros)}</dd>
-                </div>
-                <div>
-                  <dt>円換算</dt>
-                  <dd>{formatJpyMicros(usage.data.estimatedJpyMicros)}</dd>
-                </div>
-                <div>
-                  <dt>集計期間</dt>
-                  <dd>
-                    {usage.data.from}〜{usage.data.to}
-                  </dd>
-                </div>
-              </dl>
-              {usage.data.byModel.map((item) => (
-                <div key={`${item.provider}:${item.model}`}>
-                  <strong>{item.model}</strong>
-                  <small>
-                    {item.requestCount}件・{item.totalTokens.toLocaleString()} tokens
-                  </small>
-                </div>
-              ))}
-            </div>
+            <RecentAiUsage usage={usage.data} />
           )}
         </Card>
       </div>
-
-      {openRouterEnabled && <details className="admin-advanced-details">
-        <summary>{aiProviderLabel(alternateProvider)}接続の設定</summary>
-        {connectionCard(alternateProvider)}
-      </details>}
 
       <Card>
         <div className="card__header">
           <div>
             <h2>利用中のAI機能</h2>
-            <p>
-              ひな形作成、氏名読み取り、採点に使う設定です。
-            </p>
           </div>
         </div>
         {profiles.status === "loading" ? (
@@ -1269,7 +1102,8 @@ function AiConfigurationView({
                         profile.taskType === taskType &&
                         profile.active &&
                         !profile.stale &&
-                        owningConnection?.state === "active" &&
+                        owningConnection?.provider === "openRouter" &&
+                        owningConnection.state === "active" &&
                         owningConnection.lastCapabilityProbe?.state === "passed"
                       );
                     },
@@ -1296,30 +1130,13 @@ function AiConfigurationView({
 
       <details className="admin-advanced-details">
         <summary>ひな形作成の詳細設定</summary>
-        <HaikuTemplatePassSettings />
+        <TemplatePassSettings />
       </details>
 
       <details className="admin-advanced-details">
         <summary>利用量・費用の詳細設定</summary>
         <div className="stack">
           <AiMetricsPanel query={metrics} />
-          {pricing.status === "loading" ? (
-            <LoadingState label="AI価格情報を読み込んでいます" />
-          ) : pricing.status === "error" ? (
-            <ErrorState error={pricing.error} onRetry={pricing.reload} />
-          ) : (
-            <AiPricingEditor
-              connections={connectionItems}
-              snapshots={pricing.data?.items ?? []}
-              onSaved={(provider, savedModelId) => {
-                setMessage(
-                  `${aiProviderLabel(provider)} ${savedModelId} の公式価格スナップショットを保存しました。`,
-                );
-                pricing.reload();
-              }}
-            />
-          )}
-
           {budget.status === "loading" ? (
             <LoadingState label="AI予算を読み込んでいます" />
           ) : budget.status === "error" || !budget.data ? (
@@ -1364,6 +1181,7 @@ function AiConfigurationView({
             </Button>
             <Button
               onClick={saveConnection}
+              leadingIcon={isDeepSeekV4Flash(modelId.trim()) ? undefined : "spark"}
               disabled={
                 working ||
                 !connectionEditor ||
@@ -1376,57 +1194,17 @@ function AiConfigurationView({
                 Number(concurrencyLimit) > 16
               }
             >
-              {working ? "確認中…" : isDeepSeekV4Flash(modelId) ? "暗号化して保存" : "接続を確認して有効化"}
+              {working ? "確認中…" : isDeepSeekV4Flash(modelId.trim()) ? "暗号化して保存" : "接続を確認して有効化"}
             </Button>
           </>
         }
       >
         <div className="stack">
-          <Field
-            label="接続先"
-            htmlFor="ai-connection-provider"
-            required
-            hint={
-              connectionEditor?.connection
-                ? "既存接続の種類は変更できません。"
-                : "新規設定の既定はOpenRouterです。"
-            }
-          >
-            <select
-              id="ai-connection-provider"
-              value={connectionEditor?.provider ?? "openRouter"}
-              disabled={Boolean(connectionEditor?.connection)}
-              onChange={(event) =>
-                selectConnectionProvider(event.target.value as AiProvider)
-              }
-            >
-              <option
-                value="geminiDirect"
-                disabled={
-                  !connectionEditor?.connection && Boolean(geminiConnection)
-                }
-              >
-                Gemini
-              </option>
-              <option
-                value="openRouter"
-                disabled={
-                  !openRouterEnabled || (!connectionEditor?.connection && Boolean(openRouterConnection))
-                }
-              >
-                OpenRouter（既定）
-              </option>
-            </select>
-          </Field>
-          {gradingConnectionId && gradingConnectionId !== connectionEditor?.connection?.id && !isDeepSeekV4Flash(modelId) && (
-            <InlineAlert tone="info">有効化すると、以降のひな形作成と採点にこの接続を使います。</InlineAlert>
-          )}
-          {connectionEditor?.provider === "openRouter" ? (
             <Field
-              label="OpenRouterモデルID"
+              label="AIモデルID"
               htmlFor="ai-connection-model"
               required
-              hint="OpenRouterに表示される provider/model の完全なslugを、そのまま入力します。"
+              hint="OpenRouterのモデル画面からモデルIDをコピーして入力してください。"
             >
               <input
                 id="ai-connection-model"
@@ -1443,24 +1221,6 @@ function AiConfigurationView({
                 <option value={terraModel}>GPT-6.1 Terra</option>
               </datalist>
             </Field>
-          ) : (
-            <Field
-              label="GeminiモデルID"
-              htmlFor="ai-connection-model"
-              required
-              hint="Google AI Studioに表示される正確なモデルIDを入力します。変更後は、保存前に画像入力と構造化出力を自動確認します。"
-            >
-              <input
-                id="ai-connection-model"
-                value={modelId}
-                onChange={(event) => setModelId(event.target.value)}
-                placeholder={geminiDefaultModel}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-            </Field>
-          )}
           {supportsGradingResolution(connectionEditor?.provider, modelId) ? (
             <Field
               label="初回採点の画像解像度"
@@ -1476,13 +1236,6 @@ function AiConfigurationView({
                 <option value="high">高精細</option>
               </select>
             </Field>
-          ) : null}
-          {connectionEditor?.provider === "geminiDirect" &&
-          modelId.trim() &&
-          !isValidAiModelId("geminiDirect", modelId.trim()) ? (
-            <InlineAlert tone="danger">
-              <p>Geminiの正確なモデルIDを入力してください。</p>
-            </InlineAlert>
           ) : null}
           {connectionEditor?.provider === "openRouter" &&
           modelId.trim() &&
@@ -1524,7 +1277,7 @@ function AiConfigurationView({
           <details className="admin-advanced-details">
             <summary>詳細設定</summary>
             <div className="stack">
-              <Field label="応答待ち時間（秒）" htmlFor="ai-connection-timeout">
+              <Field label="通常の応答待ち時間（秒）" htmlFor="ai-connection-timeout" hint="ひな形の読み取りは最大10分待ちます。">
                 <input
                   id="ai-connection-timeout"
                   type="number"
@@ -1558,163 +1311,54 @@ function AiConfigurationView({
   );
 }
 
-function AiConnectionCard({
-  provider,
-  connection,
-  loading,
-  loadError,
-  working,
-  probing,
-  onRetry,
-  onEdit,
-  onProbe,
-  onProbeBatch,
-  probingBatch,
-}: {
-  provider: AiProvider;
-  connection?: AiConnection;
-  loading: boolean;
-  loadError?: Error;
-  working: boolean;
-  probing: boolean;
-  onRetry: () => void;
-  onEdit: () => void;
-  onProbe: (connection: AiConnection) => void;
-  onProbeBatch?: (connection: AiConnection) => void;
-  probingBatch?: boolean;
-}) {
-  const providerLabel = aiProviderLabel(provider);
-  const probe = connection?.lastCapabilityProbe;
-  const deepSeekTextOnly = Boolean(
-    connection && isDeepSeekV4Flash(connection.modelId),
-  );
+function RecentAiUsage({ usage }: { usage: AiUsage }) {
+  const current = usage.byModel.filter(row => row.provider === "openRouter");
+  return <div className="stack">
+    <dl className="definition-grid definition-grid--compact">
+      <div><dt>リクエスト</dt><dd>{current.reduce((sum, row) => sum + row.requestCount, 0)}件</dd></div>
+      <div><dt>推定費用</dt><dd>{formatUsdMicros(current.reduce((sum, row) => sum + row.estimatedUsdMicros, 0))}</dd></div>
+      <div><dt>円換算</dt><dd>{formatJpyMicros(current.reduce((sum, row) => sum + row.estimatedJpyMicros, 0))}</dd></div>
+      <div><dt>集計期間</dt><dd>{usage.from}〜{usage.to}</dd></div>
+    </dl>
+    {current.map(row => <div className="ai-usage-model" key={row.model}>
+      <strong>{row.model}</strong>
+      <small>{row.requestCount}件・{row.totalTokens.toLocaleString()}トークン・{formatUsdMicros(row.estimatedUsdMicros)}（{formatJpyMicros(row.estimatedJpyMicros)}）</small>
+    </div>)}
+  </div>;
+}
 
+function AiConnectionCard({ connection, loading, loadError, working, probing, onRetry, onEdit, onProbe }: {
+  connection?: AiConnection; loading: boolean; loadError?: Error; working: boolean; probing: boolean;
+  onRetry: () => void; onEdit: () => void; onProbe: (connection: AiConnection) => void;
+}) {
+  const probe = connection?.lastCapabilityProbe;
   return (
     <Card>
-      <div className="card__header">
-        <div>
-          <div className="button-row">
-            <h2>{providerLabel}接続</h2>
-            {provider === "openRouter" && <Badge tone="accent">新規設定の既定</Badge>}
-          </div>
-          <p>
-            {provider === "geminiDirect"
-              ? "Google AI StudioのAPIキーを使って接続します。"
-              : "1つのAPIキーで、ひな形作成と採点に使うモデルを選べます。"}
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          onClick={onEdit}
-          disabled={loading || working}
-        >
-          {connection ? "モデル・接続設定を変更" : "接続を追加"}
+      <div className="card__header"><h2>OpenRouter接続</h2>
+        <Button variant="secondary" onClick={onEdit} disabled={loading || working}>
+          {connection ? "モデル・接続設定を変更" : "APIキーを登録"}
         </Button>
       </div>
-      {loading ? (
-        <LoadingState compact />
-      ) : loadError ? (
-        <ErrorState error={loadError} onRetry={onRetry} compact />
-      ) : connection ? (
-        <div className="stack">
+      {loading ? <LoadingState compact /> : loadError ? <ErrorState error={loadError} onRetry={onRetry} compact />
+        : connection ? <div className="stack">
           <dl className="definition-grid definition-grid--compact">
-            <div>
-              <dt>モデル</dt>
-              <dd>{connection.modelId}</dd>
-            </div>
-            <div>
-              <dt>最終接続確認</dt>
-              <dd>{formatDateTime(probe?.checkedAt)}</dd>
-            </div>
+            <div><dt>設定中のAIモデル</dt><dd>{connection.modelId}</dd></div>
+            <div><dt>接続状態</dt><dd><StatusBadge status={probe?.state || connection.state} /></dd></div>
           </dl>
-          <div className="button-row" aria-label={`${providerLabel}接続状態`}>
-            <span>
-              接続状態{" "}
-              <StatusBadge status={probe?.state || connection.state} />
-            </span>
-            <CapabilityBadge label="画像入力" value={probe?.imageInput} />
-            <CapabilityBadge
-              label="構造化出力"
-              value={probe?.structuredOutput}
-            />
-          </div>
-          <div className="button-row">
-            <Button onClick={() => onProbe(connection)} disabled={working}>
-              {probing ? "再確認中…" : "再確認"}
+          <div className="ai-probe-actions"><small>最終確認　{formatDateTime(probe?.checkedAt)}</small>
+            <Button variant="secondary" size="small" leadingIcon="spark" onClick={() => onProbe(connection)} disabled={working}>
+              {probing ? "確認中…" : "再確認"}
             </Button>
           </div>
-          {onProbeBatch ? (
-            <div className="stack">
-              <div>
-                <strong>まとめ採点（Gemini Batch）</strong>
-                <p>
-                  {connection.lastBatchCapabilityProbe?.state === "passed"
-                    ? `確認済み（${formatDateTime(connection.lastBatchCapabilityProbe.checkedAt)}）`
-                    : connection.lastBatchCapabilityProbe?.state === "failed"
-                      ? `接続確認に失敗しました（${connection.lastBatchCapabilityProbe.safeErrorCode || "原因不明"}）。`
-                      : "新しいテスト実施でまとめ採点を使うには、「Batch接続を確認」を押してください。"}
-                  {connection.lastBatchCapabilityProbe?.state === "passed"
-                    && connection.lastBatchCapabilityProbe.safeErrorCode === retainedBatchOutputCode
-                    && ` ${retainedBatchOutputNotice}`}
-                  確認時はテスト用画像を1件送信します。
-                </p>
-              </div>
-              <div>
-                <Button variant="secondary" onClick={() => onProbeBatch(connection)}
-                  disabled={working || connection.state !== "active" || probe?.state !== "passed"}>
-                  {probingBatch ? "Batch接続を確認中…" : "Batch接続を確認"}
-                </Button>
-              </div>
-            </div>
-          ) : null}
-          {deepSeekTextOnly ? (
-            <InlineAlert tone="warning">
-              <p>
-                DeepSeek V4 Flash / 0731 はテキスト専用です。画像処理には使用できず、接続確認でも画像非対応としてブロックされます。
-              </p>
-            </InlineAlert>
-          ) : probe?.safeErrorCode ? (
-            <InlineAlert tone="danger">
-              <p>
-                接続を利用できません（{probe.safeErrorCode}）。APIキー、モデルID、ネットワーク、画像対応を確認してください。
-              </p>
-            </InlineAlert>
-          ) : null}
-        </div>
-      ) : (
-        <EmptyState
-          icon="connection"
-          title={`${providerLabel}接続が未設定です`}
-          description={
-            provider === "geminiDirect"
-              ? "学校が管理する公式Gemini APIキーを追加してください。"
-              : "学校が管理するOpenRouterのAPIキーを追加してください。"
-          }
-        />
-      )}
+          {probe?.state === "failed" && <InlineAlert tone="warning">APIキーとモデルの画像入力対応を確認してください。</InlineAlert>}
+        </div> : <p className="ai-setup-hint">ひな形作成と採点に使うOpenRouterのAPIキーを登録してください。</p>}
     </Card>
   );
 }
 
-function CapabilityBadge({
-  label,
-  value,
-}: {
-  label: string;
-  value?: boolean;
-}) {
-  return (
-    <Badge
-      tone={value === true ? "success" : value === false ? "danger" : "neutral"}
-    >
-      {label}: {value === true ? "対応" : value === false ? "非対応" : "未確認"}
-    </Badge>
-  );
-}
-
-function HaikuTemplatePassSettings() {
-  const settings = useApiQuery<{ haikuTemplatePassCount: number; revision: number }>(
-    "admin-haiku-template-passes",
+function TemplatePassSettings() {
+  const settings = useApiQuery<{ templatePassCount: number; revision: number }>(
+    "admin-template-passes",
     (signal) => api.get("/admin/settings/site", undefined, signal),
   );
   const [selection, setSelection] = useState<number | null>(null);
@@ -1727,7 +1371,7 @@ function HaikuTemplatePassSettings() {
   if (!settings.data || settings.status === "error") {
     return <ErrorState error={settings.error} onRetry={settings.reload} />;
   }
-  const { haikuTemplatePassCount, revision } = settings.data;
+  const { templatePassCount, revision } = settings.data;
 
   async function save() {
     if (selection === null) return;
@@ -1735,7 +1379,7 @@ function HaikuTemplatePassSettings() {
     setError("");
     setMessage("");
     try {
-      await api.patch("/admin/settings/site", { haikuTemplatePassCount: selection, revision });
+      await api.patch("/admin/settings/site", { templatePassCount: selection, revision });
       setSelection(null);
       setMessage("ひな形の作成・照合回数を保存しました。");
       settings.reload();
@@ -1752,13 +1396,13 @@ function HaikuTemplatePassSettings() {
   return (
     <div className="stack">
       <Field
-        label="Haiku 5.5の作成・照合回数"
-        htmlFor="haiku-template-passes"
-        hint="模範解答のない問題では、Haikuが作った解答を元の用紙と照合します。照合を増やすと料金と時間が増えます。"
+        label="AIモデルの作成・照合回数"
+        htmlFor="template-passes"
+        hint="模範解答のない問題では、AIが作った解答を元の用紙と照合します。照合を増やすと料金と時間が増えます。"
       >
         <select
-          id="haiku-template-passes"
-          value={selection ?? haikuTemplatePassCount}
+          id="template-passes"
+          value={selection ?? templatePassCount}
           disabled={saving}
           onChange={(event) => {
             setSelection(Number(event.target.value));
@@ -1774,7 +1418,7 @@ function HaikuTemplatePassSettings() {
       <div>
         <Button
           onClick={save}
-          disabled={saving || selection === null || selection === haikuTemplatePassCount}
+          disabled={saving || selection === null || selection === templatePassCount}
         >
           {saving ? "保存中…" : "回数を保存"}
         </Button>
@@ -1802,10 +1446,7 @@ function AiMetricsPanel({
     <Card>
       <div className="card__header">
         <div>
-          <h2>AI運用メトリクス</h2>
-          <p>
-            直近30日の匿名集計です。プロンプト、応答、答案、生徒情報は含みません。
-          </p>
+          <h2>AIの処理状況（直近30日）</h2>
         </div>
         <Button
           variant="secondary"
@@ -1820,13 +1461,9 @@ function AiMetricsPanel({
       ) : query.status === "error" || !metrics || !totals ? (
         <ErrorState error={query.error} onRetry={query.reload} compact />
       ) : totals.requestCount === 0 ? (
-        <EmptyState
-          icon="connection"
-          title="集計対象のAI処理はありません"
-          description="AI処理が実行されると、待ち時間、成功率、再試行、費用がここに表示されます。"
-        />
+        <p className="ai-metrics-empty">この期間のAI利用はありません。</p>
       ) : (
-        <div className="stack">
+        <div className="ai-metrics-body">
           <dl className="definition-grid definition-grid--compact">
             <div>
               <dt>リクエスト</dt>
@@ -1885,7 +1522,7 @@ function AiMetricsPanel({
               <dt>先生による修正率</dt>
               <dd>
                 {totals.teacherCorrection.available &&
-                totals.teacherCorrection.rateBasisPoints !== null
+                totals.teacherCorrection.rateBasisPoints != null
                   ? `${(totals.teacherCorrection.rateBasisPoints / 100).toFixed(
                       1,
                     )}%`
@@ -1924,235 +1561,6 @@ function AiMetricsPanel({
       )}
     </Card>
   );
-}
-
-function AiPricingEditor({
-  connections,
-  snapshots,
-  onSaved,
-}: {
-  connections: AiConnection[];
-  snapshots: AiPricingSnapshot[];
-  onSaved: (provider: AiProvider, modelId: string) => void;
-}) {
-  const preferredConnection =
-    connections.find((item) => item.provider === "openRouter") ??
-    connections[0];
-  const [selectedConnectionId, setSelectedConnectionId] = useState(
-    preferredConnection?.id ?? "",
-  );
-  const selectedConnection = connections.find(
-    (item) => item.id === selectedConnectionId,
-  );
-  const latest = selectedConnection
-    ? snapshots.find(
-        (item) =>
-          item.provider === selectedConnection.provider &&
-          item.modelId === selectedConnection.modelId,
-      )
-    : undefined;
-  const [inputRate, setInputRate] = useState("");
-  const [outputRate, setOutputRate] = useState("");
-  const [thinkingRate, setThinkingRate] = useState("");
-  const [sourceUrl, setSourceUrl] = useState("");
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    if (
-      selectedConnectionId &&
-      connections.some((item) => item.id === selectedConnectionId)
-    ) {
-      return;
-    }
-    setSelectedConnectionId(preferredConnection?.id ?? "");
-  }, [connections, preferredConnection?.id, selectedConnectionId]);
-
-  useEffect(() => {
-    setInputRate(
-      latest
-        ? String(latest.inputUsdMicrosPerMillionTokens / 1_000_000)
-        : "",
-    );
-    setOutputRate(
-      latest
-        ? String(latest.outputUsdMicrosPerMillionTokens / 1_000_000)
-        : "",
-    );
-    setThinkingRate(
-      latest
-        ? String(latest.thinkingUsdMicrosPerMillionTokens / 1_000_000)
-        : "",
-    );
-    setSourceUrl(latest?.sourceUrl || defaultPricingUrl(selectedConnection));
-    setError(undefined);
-  }, [latest, selectedConnection]);
-
-  async function save() {
-    if (!selectedConnection) return;
-    setWorking(true);
-    setError(undefined);
-    try {
-      await api.post(
-        "/admin/pricing-snapshots",
-        {
-          provider: selectedConnection.provider,
-          modelId: selectedConnection.modelId,
-          inputUsdMicrosPerMillionTokens: toMicros(inputRate),
-          outputUsdMicrosPerMillionTokens: toMicros(outputRate),
-          thinkingUsdMicrosPerMillionTokens: toMicros(thinkingRate),
-          sourceUrl,
-        },
-        { idempotencyKey: newIdempotencyKey() },
-      );
-      onSaved(selectedConnection.provider, selectedConnection.modelId);
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "AI価格情報を保存できませんでした。",
-      );
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  if (!connections.length) {
-    return (
-      <Card>
-        <div className="card__header">
-          <div>
-            <h2>AI価格スナップショット</h2>
-            <p>価格を登録するAI接続を先に保存してください。</p>
-          </div>
-        </div>
-        <EmptyState
-          icon="connection"
-          title="価格を登録できるAI接続がありません"
-          description="Gemini接続を追加すると、ここで費用を設定できます。"
-        />
-      </Card>
-    );
-  }
-
-  return (
-    <Card>
-      <div className="card__header">
-        <div>
-          <h2>AI価格スナップショット</h2>
-          <p>
-            接続ごとに公式価格を確認し、100万トークン当たりのUSD単価を履歴として保存します。
-          </p>
-        </div>
-        <Button
-          onClick={save}
-          disabled={
-            working ||
-            !selectedConnection ||
-            !inputRate ||
-            !outputRate ||
-            !thinkingRate ||
-            !sourceUrl
-          }
-        >
-          {working ? "保存中…" : "価格を保存"}
-        </Button>
-      </div>
-      <Field label="価格を登録する接続" htmlFor="ai-price-connection">
-        <select
-          id="ai-price-connection"
-          value={selectedConnectionId}
-          onChange={(event) => setSelectedConnectionId(event.target.value)}
-        >
-          {connections.map((connection) => (
-            <option key={connection.id} value={connection.id}>
-              {aiProviderLabel(connection.provider)} — {connection.modelId}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <div className="form-grid form-grid--four">
-        <Field label="入力 USD / 100万token" htmlFor="ai-price-input">
-          <input
-            id="ai-price-input"
-            type="number"
-            min={0}
-            step="0.000001"
-            value={inputRate}
-            onChange={(event) => setInputRate(event.target.value)}
-          />
-        </Field>
-        <Field label="出力 USD / 100万token" htmlFor="ai-price-output">
-          <input
-            id="ai-price-output"
-            type="number"
-            min={0}
-            step="0.000001"
-            value={outputRate}
-            onChange={(event) => setOutputRate(event.target.value)}
-          />
-        </Field>
-        <Field
-          label="思考 USD / 100万token"
-          htmlFor="ai-price-thinking"
-          hint={
-            selectedConnection?.provider === "openRouter"
-              ? "OpenRouterは usage.cost の実費を優先します。思考単価が出力単価に含まれるモデルは 0 を入力します。"
-              : "公式価格で思考トークンが出力単価に含まれる場合は、同じ費用を二重に登録しないでください。"
-          }
-        >
-          <input
-            id="ai-price-thinking"
-            type="number"
-            min={0}
-            step="0.000001"
-            value={thinkingRate}
-            onChange={(event) => setThinkingRate(event.target.value)}
-          />
-        </Field>
-        <Field
-          label="公式価格URL"
-          htmlFor="ai-price-source"
-          hint={
-            selectedConnection?.provider === "openRouter"
-              ? "openrouter.ai のモデル価格ページを指定します。"
-              : "Google AIの公式価格ページを指定します。"
-          }
-        >
-          <input
-            id="ai-price-source"
-            type="url"
-            value={sourceUrl}
-            onChange={(event) => setSourceUrl(event.target.value)}
-          />
-        </Field>
-      </div>
-      {latest ? (
-        <small>
-          最新: {formatDateTime(latest.effectiveAt)}・
-          {aiProviderLabel(selectedConnection?.provider)}・{latest.modelId}
-        </small>
-      ) : (
-        <InlineAlert tone="warning">
-          <p>
-            この接続の価格が未登録です。費用を確定できないため、有効な予算ガードはAI処理を停止します。
-          </p>
-        </InlineAlert>
-      )}
-      {error ? (
-        <InlineAlert tone="danger">
-          <p>{error}</p>
-        </InlineAlert>
-      ) : null}
-    </Card>
-  );
-}
-
-function defaultPricingUrl(connection?: AiConnection) {
-  if (connection?.provider === "openRouter") {
-    return `https://openrouter.ai/${connection.modelId}`;
-  }
-  return "https://ai.google.dev/gemini-api/docs/pricing";
 }
 
 function AiBudgetEditor({
@@ -2214,14 +1622,23 @@ function AiBudgetEditor({
     <Card>
       <div className="card__header">
         <div>
-          <h2>AI予算ガード</h2>
-          <p>推定費用が上限に達した新規リクエストを停止するための設定です。</p>
+          <h2>AIの予算上限</h2>
+          <p>見積額が上限を超える場合は、AIへの送信を止めます。</p>
         </div>
+        <div className="button-row">
+        {value.defaults && <Button variant="secondary" disabled={working} onClick={() => {
+          const d = value.defaults!;
+          setDailyWarning(String(d.dailyWarningUsdMicros / 1_000_000));
+          setDailyHard(String(d.dailyHardUsdMicros / 1_000_000));
+          setMonthlyWarning(String(d.monthlyWarningUsdMicros / 1_000_000));
+          setMonthlyHard(String(d.monthlyHardUsdMicros / 1_000_000));
+        }}>標準額に戻す</Button>}
         <Button onClick={save} disabled={working}>
           {working ? "保存中…" : "予算を保存"}
         </Button>
+        </div>
       </div>
-      <div className="form-grid form-grid--four">
+      <div className="form-grid form-grid--2">
         <Field label="日次警告（USD）" htmlFor="ai-daily-warning">
           <input
             id="ai-daily-warning"
@@ -2272,7 +1689,7 @@ function AiBudgetEditor({
             onChange={(event) => setUsdToJpy(event.target.value)}
           />
         </Field>
-        <label>
+        <label className="checkbox-row">
           <input
             type="checkbox"
             checked={active}
@@ -2314,8 +1731,8 @@ function formatJpyMicros(value: number) {
   }).format(value / 1_000_000);
 }
 
-function formatDurationMilliseconds(value: number | null) {
-  if (value === null || value < 0) return "—";
+function formatDurationMilliseconds(value?: number | null) {
+  if (value == null || !Number.isFinite(value) || value < 0) return "—";
   if (value < 1_000) return `${Math.round(value)}ms`;
   if (value < 60_000) return `${(value / 1_000).toFixed(1)}秒`;
   return `${(value / 60_000).toFixed(1)}分`;
@@ -2327,12 +1744,8 @@ function aiProviderLabel(provider?: AiProvider) {
   return "AI";
 }
 
-function defaultModelForProvider(provider: AiProvider) {
-  return provider === "geminiDirect" ? geminiDefaultModel : openRouterDefaultModel;
-}
-
 function supportsGradingResolution(provider: AiProvider | undefined, modelId: string) {
-  return provider === "geminiDirect" || (provider === "openRouter" && modelId.trim() === "openai/gpt-6.1-terra");
+  return provider === "openRouter" && modelId.trim() === terraModel;
 }
 
 function isDeepSeekV4Flash(modelId: string) {
@@ -2368,7 +1781,7 @@ function aiTaskLabel(taskType: string) {
     case "adjudication":
       return "採点結果の再確認";
     default:
-      return taskType;
+      return "その他のAI処理";
   }
 }
 
@@ -2621,18 +2034,16 @@ function HealthView({
               onRetry={connections.reload}
               compact
             />
-          ) : connections.data?.items.length ? (
+          ) : connections.data?.items.some(connection => connection.provider === "openRouter") ? (
             <div className="connection-list">
-              {connections.data.items.map((connection) => (
+              {connections.data.items.filter(connection => connection.provider === "openRouter").map((connection) => (
                 <div key={connection.id}>
                   <span className="connection-list__logo">
-                    {connection.provider === "geminiDirect" ? "G" : "OR"}
+                    OR
                   </span>
                   <div>
                     <strong>
-                      {connection.provider === "geminiDirect"
-                        ? "Gemini 3.5 Flash Lite"
-                        : "OpenRouter"}
+                      OpenRouter
                     </strong>
                     <small>
                       最終接続確認{" "}
@@ -2785,7 +2196,7 @@ function HealthComponentCard({ component }: { component: HealthComponent }) {
       </span>
       <div>
         <span>{componentGroup(component.name)}</span>
-        <h3>{component.displayName || component.name}</h3>
+        <h3>{component.displayName || "その他の機能"}</h3>
         <p>{component.detail || "問題は報告されていません。"}</p>
         <small>{formatDateTime(component.checkedAt)}</small>
       </div>
@@ -2794,297 +2205,163 @@ function HealthComponentCard({ component }: { component: HealthComponent }) {
   );
 }
 
-function StorageView({
-  query,
-}: {
-  query: ReturnType<typeof useApiQuery<AdminStorage>>;
-}) {
+function StorageView({ query }: { query: ReturnType<typeof useApiQuery<AdminStorage>> }) {
+  const [selection, setSelection] = useState<{ months: number; revision: number }>();
   const [cleanupOpen, setCleanupOpen] = useState(false);
-  const [working, setWorking] = useState(false);
-  const [message, setMessage] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [working, setWorking] = useState<"save" | "cleanup">();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  if (query.status === "loading") return <LoadingState label="保存容量を集計しています" />;
+  if (query.status === "error" || !query.data) return <ErrorState error={query.error} onRetry={query.reload} />;
+  const storage = query.data;
+  const saved = storage.scanRetentionCalendarMonths;
+  const months = selection?.revision === storage.siteSettingsRevision ? selection.months : undefined;
+  const choices = Array.from(new Set([1, 3, 6, 12, saved])).sort((a, b) => a - b);
+  const categories = [
+    ["取り込んだ答案", storage.originalsBytes, "teal"],
+    ["採点用の画像", storage.derivativesBytes, "blue"],
+    ["テストひな形の原本", storage.templatesBytes, "purple"],
+    ["採点結果のPDF", storage.reportsBytes, "green"],
+    ["生徒・成績などのデータベース", storage.databaseBytes, "blue"],
+    ["アップロード中のファイル", storage.temporaryBytes, "amber"],
+    ["隔離中のファイル", storage.quarantineBytes, "red"],
+    ["動作ログ", storage.logsBytes, "gray"],
+  ] as const;
 
-  async function runCleanup() {
-    setWorking(true);
-    setError(undefined);
+  async function save() {
+    if (working || months == null || months === saved) return;
+    setWorking("save"); setError(""); setMessage("");
     try {
-      await api.post(
-        "/admin/retention:run",
-        {},
-        { idempotencyKey: newIdempotencyKey() },
-      );
-      setCleanupOpen(false);
-      setMessage(
-        "保存期間と容量ポリシーに基づくクリーンアップを受け付けました。",
-      );
+      await api.patch("/admin/settings/site", { scanRetentionCalendarMonths: months, revision: storage.siteSettingsRevision });
+      setMessage(`答案画像の保存期間を${months}か月に変更しました。`);
       query.reload();
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "クリーンアップを開始できませんでした。",
-      );
+      if (reason instanceof ApiError && reason.status === 412) {
+        setSelection(undefined);
+        setError("他の先生が設定を変更しました。最新の内容を確認して、もう一度選んでください。");
+        query.reload();
+      } else {
+        setError(reason instanceof Error ? reason.message : "保存期間を変更できませんでした。");
+      }
     } finally {
-      setWorking(false);
+      setWorking(undefined);
     }
   }
-
-  if (query.status === "loading") {
-    return <LoadingState label="保存容量を集計しています" />;
+  async function cleanup() {
+    if (working) return;
+    setWorking("cleanup"); setError(""); setMessage("");
+    try {
+      await api.post("/admin/retention:run", {}, { idempotencyKey: newIdempotencyKey() });
+      setMessage("答案画像の整理を受け付けました。");
+      setCleanupOpen(false);
+      query.reload();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "答案画像を整理できませんでした。");
+    } finally {
+      setWorking(undefined);
+    }
   }
-  if (query.status === "error" || !query.data) {
-    return <ErrorState error={query.error} onRetry={query.reload} />;
-  }
-  const storage = query.data;
-  const physicalUsed = storage.physicalTotalBytes
-    ? storage.physicalTotalBytes - storage.physicalFreeBytes
-    : undefined;
-  const percentage = storage.quotaBytes
-    ? (storage.managedBytes / storage.quotaBytes) * 100
-    : 0;
-
   return (
     <div className="stack">
-      {message ? (
-        <InlineAlert tone="success">
-          <p>{message}</p>
-        </InlineAlert>
-      ) : null}
-      {error ? (
-        <InlineAlert tone="danger">
-          <p>{error}</p>
-        </InlineAlert>
-      ) : null}
+      {message && <InlineAlert tone="success">{message}</InlineAlert>}
+      {error && !cleanupOpen && <InlineAlert tone="danger">{error}</InlineAlert>}
       <div className="storage-overview-grid">
         <Card className="storage-gauge-card">
-          <div className="card__header">
-            <div>
-              <h2>管理対象の答案画像</h2>
-              <p>原本、正規化画像、サムネイル、解答・氏名切り出し</p>
-            </div>
-            <Badge tone={percentage >= 90 ? "warning" : "success"}>
-              {percentage.toFixed(1)}%
-            </Badge>
-          </div>
-          <div className="storage-big-number">
-            <strong>{formatBytes(storage.managedBytes)}</strong>
-            <span>/ {formatBytes(storage.quotaBytes)}</span>
-          </div>
-          <div className="quota-scale">
-            <span
-              className="quota-scale__fill"
-              style={{ width: `${Math.min(100, percentage)}%` }}
-            />
-            {storage.warningBytes ? (
-              <i
-                className="quota-marker quota-marker--warning"
-                style={{
-                  left: `${(storage.warningBytes / storage.quotaBytes) * 100}%`,
-                }}
-              >
-                <span>警告 {formatBytes(storage.warningBytes)}</span>
-              </i>
-            ) : null}
-            {storage.proactiveCleanupBytes ? (
-              <i
-                className="quota-marker quota-marker--cleanup"
-                style={{
-                  left: `${(storage.proactiveCleanupBytes / storage.quotaBytes) * 100}%`,
-                }}
-              >
-                <span>予防整理</span>
-              </i>
-            ) : null}
-            <i className="quota-marker quota-marker--hard" style={{ left: "100%" }}>
-              <span>上限</span>
-            </i>
-          </div>
-          <div className="quota-labels">
-            <span>0</span>
-            <span>{formatBytes(storage.quotaBytes)}</span>
-          </div>
-          <div className="storage-policy-note">
-            <Icon name="clock" size={18} />
-            <span>
-              3か月を過ぎた画像は毎日整理されます。容量上限時は古い順に
-              {formatBytes(storage.lowWaterBytes)}以下まで整理します。
-            </span>
-          </div>
-          <Button
-            variant="secondary"
-            onClick={() => setCleanupOpen(true)}
-          >
-            ポリシーに沿って今すぐ整理
+          <div className="card__header"><div>
+            <h2>答案画像の保存期間</h2>
+            <p>取り込んだ日から保存期間を過ぎた答案画像を、毎日自動で削除します。採点結果は残ります。</p>
+          </div></div>
+          <form className="retention-settings-form" onSubmit={event => { event.preventDefault(); void save(); }}>
+            <Field label="保存期間" htmlFor="scan-retention-months">
+              <select id="scan-retention-months" value={months ?? saved} disabled={Boolean(working)}
+                onChange={event => { setSelection({ months: Number(event.target.value), revision: storage.siteSettingsRevision }); setMessage(""); setError(""); }}>
+                {choices.map(value => <option key={value} value={value}>{value}か月</option>)}
+              </select>
+            </Field>
+            <Button type="submit" disabled={Boolean(working) || months == null || months === saved}>
+              {working === "save" ? "保存中…" : "保存"}
+            </Button>
+          </form>
+          {months != null && months < saved && <p className="storage-policy-note">すでに取り込んだ答案にも、この保存期間が適用されます。</p>}
+          <Button variant="secondary" disabled={Boolean(working)} onClick={() => { setError(""); setCleanupOpen(true); }}>
+            今すぐ整理
           </Button>
         </Card>
         <Card>
-          <div className="card__header">
-            <div>
-              <h2>物理ディスク</h2>
-              <p>Windowsボリューム全体の使用状況</p>
-            </div>
-          </div>
-          {physicalUsed !== undefined && storage.physicalTotalBytes ? (
-            <Meter
-              label="ディスク使用量"
-              value={physicalUsed}
-              max={storage.physicalTotalBytes}
-              displayValue={`${formatBytes(physicalUsed)} / ${formatBytes(storage.physicalTotalBytes)}`}
-              tone={
-                storage.physicalFreeBytes < 10_000_000_000
-                  ? "warning"
-                  : "default"
-              }
-            />
-          ) : (
-            <div className="storage-free">
-              <span>空き容量</span>
-              <strong>{formatBytes(storage.physicalFreeBytes)}</strong>
-            </div>
-          )}
-          <InlineAlert
-            tone={
-              storage.physicalFreeBytes < 5_000_000_000 ? "danger" : "info"
-            }
-          >
-            <p>
-              新しいアップロードには、処理領域に加えて5 GBの緊急予備領域を残します。
-            </p>
-          </InlineAlert>
+          <div className="card__header"><h2>保存容量</h2></div>
+          <Meter label="答案画像の使用量" value={storage.managedBytes} max={storage.quotaBytes}
+            displayValue={`${formatBytes(storage.managedBytes)} / ${formatBytes(storage.quotaBytes)}`}
+            tone={storage.warningBytes != null && storage.managedBytes >= storage.warningBytes ? "warning" : "default"} />
           <dl className="definition-grid definition-grid--compact">
-            <div>
-              <dt>最古の答案画像</dt>
-              <dd>{formatDateTime(storage.oldestRetainedAt)}</dd>
-            </div>
-            <div>
-              <dt>次回の整理</dt>
-              <dd>{formatDateTime(storage.nextCleanupAt)}</dd>
-            </div>
-            <div>
-              <dt>前回削除</dt>
-              <dd>{storage.lastDeletionCount ?? "—"}ファイル</dd>
-            </div>
+            <div><dt>ホストPCの空き容量</dt><dd>{formatBytes(storage.physicalFreeBytes)}
+              {storage.physicalTotalBytes ? ` / ${formatBytes(storage.physicalTotalBytes)}` : ""}</dd></div>
+            <div><dt>最も古い答案画像</dt><dd>{formatDateTime(storage.oldestRetainedAt)}</dd></div>
+            <div><dt>次回の自動整理</dt><dd>{formatDateTime(storage.nextCleanupAt)}</dd></div>
+            <div><dt>前回の削除件数</dt><dd>{storage.lastDeletionCount != null ? `${storage.lastDeletionCount}ファイル` : "—"}</dd></div>
           </dl>
+          <p className="storage-policy-note">答案画像の使用量が上限に近づくと、保存期間内の画像も整理されます。</p>
         </Card>
       </div>
       <Card>
-        <div className="card__header">
-          <div>
-            <h2>カテゴリ別の使用量</h2>
-            <p>容量上限に含むものと、含まないものを分けています。</p>
-          </div>
-        </div>
-        <div className="storage-breakdown">
-          <StorageCategory
-            label="提出された原本"
-            bytes={storage.originalsBytes}
-            quota
-            color="teal"
-          />
-          <StorageCategory
-            label="正規化画像・切り出し"
-            bytes={storage.derivativesBytes}
-            quota
-            color="blue"
-          />
-          <StorageCategory
-            label="一時ファイル"
-            bytes={storage.temporaryBytes}
-            quota
-            color="amber"
-          />
-          <StorageCategory
-            label="隔離ファイル"
-            bytes={storage.quarantineBytes}
-            quota
-            color="red"
-          />
-          <StorageCategory
-            label="空欄ひな形"
-            bytes={storage.templatesBytes}
-            color="purple"
-          />
-          <StorageCategory
-            label="結果PDF"
-            bytes={storage.reportsBytes}
-            color="green"
-          />
-          <StorageCategory
-            label="ログ"
-            bytes={storage.logsBytes}
-            color="gray"
-          />
-        </div>
-        <div className="storage-legend">
-          <Badge tone="warning">上限に含む</Badge>
-          <span>答案画像と、その答案から作った一時的な派生画像</span>
-          <Badge tone="neutral">上限に含まない</Badge>
-          <span>空欄のひな形、結果PDF、ログ、データベース、バックアップ</span>
+        <div className="card__header"><h2>使用量の内訳</h2></div>
+        <div className="storage-breakdown">{categories.map(([label, bytes, color]) =>
+          <div key={label}>
+            <span aria-hidden="true" className={`storage-breakdown__swatch storage-breakdown__swatch--${color}`} />
+            <span>{label}</span><strong>{formatBytes(bytes)}</strong>
+          </div>)}
         </div>
       </Card>
-
-      <Modal
-        open={cleanupOpen}
-        onClose={() => !working && setCleanupOpen(false)}
-        title="保存容量の整理を開始しますか？"
-        description="保存期間と容量ポリシーに該当する答案画像だけを、古い順に削除します。"
-        size="small"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setCleanupOpen(false)}
-              disabled={working}
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => void runCleanup()}
-              disabled={working}
-            >
-              {working ? "受け付けています…" : "整理を開始"}
-            </Button>
-          </>
-        }
-      >
-        <InlineAlert tone="warning">
-          <p>
-            削除した答案画像は元に戻せません。採点結果、点数、訂正履歴、結果PDFは保存されます。
-          </p>
-        </InlineAlert>
-        <p>
-          ブラウザーから任意のファイルを選んで削除することはありません。サーバーが保存記録を照合して処理します。
-        </p>
+      <Modal open={cleanupOpen} size="small" title="答案画像を今すぐ整理しますか？"
+        onClose={() => { if (!working) { setCleanupOpen(false); setError(""); } }}
+        footer={<>
+          <Button variant="secondary" disabled={Boolean(working)} onClick={() => { setCleanupOpen(false); setError(""); }}>キャンセル</Button>
+          <Button variant="danger" disabled={Boolean(working)} onClick={() => void cleanup()}>
+            {working === "cleanup" ? "受け付けています…" : "整理を開始"}
+          </Button>
+        </>}>
+        <p>保存期間（{saved}か月）を過ぎた答案画像を削除します。容量が不足しているときは、期間内の古い画像も対象になります。</p>
+        <p>削除した画像は元に戻せません。採点結果は残ります。</p>
+        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       </Modal>
     </div>
   );
 }
 
-function StorageCategory({
-  label,
-  bytes,
-  quota = false,
-  color,
-}: {
-  label: string;
-  bytes?: number;
-  quota?: boolean;
-  color: string;
-}) {
-  return (
-    <div>
-      <span
-        className={`storage-breakdown__swatch storage-breakdown__swatch--${color}`}
-      />
-      <span>{label}</span>
-      <strong>{formatBytes(bytes)}</strong>
-      <Badge tone={quota ? "warning" : "neutral"}>
-        {quota ? "上限に含む" : "別管理"}
-      </Badge>
-    </div>
-  );
-}
+const aiInferenceJobs = new Set([
+  "gemini_initial_grade",
+  "gemini_name_transcription",
+  "gemini_template_extract",
+  "gemini_template_generation_unit",
+  "gemini_batch_submit",
+]);
+
+const jobNames: Record<string, string> = {
+  gemini_template_generation_unit: "ひな形作成",
+  gemini_template_extract: "設問と解答欄の読み取り",
+  gemini_initial_grade: "答案の採点",
+  gemini_initial_grade_apply: "採点結果の反映",
+  gemini_name_transcription: "答案の氏名の読み取り",
+  gemini_answer_adjudication: "採点結果の再確認",
+  gemini_batch_prepare: "まとめ採点の準備",
+  gemini_batch_submit: "まとめ採点の依頼",
+  gemini_batch_poll: "まとめ採点の進み具合の確認",
+  gemini_batch_reconcile: "まとめ採点の結果の照合",
+  gemini_batch_cleanup: "まとめ採点の一時ファイルの整理",
+  provider_free_grade: "手動採点の準備",
+  "submission.preprocess": "答案画像の処理",
+  "ordered_scan.assemble": "答案ページの組み合わせ",
+  "result_pdf.render": "採点結果PDFの作成",
+  "bulk_transcript_export.render": "生徒別結果PDFの一括出力",
+  "retention.reconcile": "答案画像の整理",
+  "backup.create": "バックアップの作成",
+  "backup.verify": "バックアップの確認",
+};
+
+const jobStatesNeedingAttention = new Set([
+  "failed", "blocked", "retry_waiting", "retrying", "reconcile_required", "reconcileRequired", "budget_blocked", "budgetBlocked",
+]);
+const retryableJobStates = new Set(["failed", "blocked", "cancelled"]);
+const cancellableJobStates = new Set(["queued", "retry_waiting", "blocked"]);
 
 function JobsView({
   query,
@@ -3098,11 +2375,7 @@ function JobsView({
   const jobs =
     filter === "all"
       ? query.data?.items
-      : query.data?.items.filter((job) =>
-          ["failed", "retrying", "reconcileRequired", "budgetBlocked"].includes(
-            job.state,
-          ),
-        );
+      : query.data?.items.filter((job) => jobStatesNeedingAttention.has(job.state));
 
   async function action(job: DurableJob, name: "retry" | "cancel") {
     setWorkingId(job.id);
@@ -3115,8 +2388,8 @@ function JobsView({
       );
       setMessage(
         name === "retry"
-          ? "安全な再試行を受け付けました。"
-          : "待機中の処理をキャンセルしました。",
+          ? "再試行を受け付けました。"
+          : "処理を中止しました。",
       );
       query.reload();
     } catch (reason) {
@@ -3131,12 +2404,10 @@ function JobsView({
   return (
     <Card>
       <div className="card__header">
-        <div>
-          <h2>バックグラウンド処理</h2>
-          <p>失敗や再照合が必要な処理を確認します。</p>
-        </div>
+        <h2>処理履歴</h2>
         <select
-          aria-label="ジョブの表示"
+          aria-label="表示する処理"
+          className="job-state-filter"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         >
@@ -3165,8 +2436,8 @@ function JobsView({
               <tr>
                 <th>処理</th>
                 <th>状態</th>
-                <th>試行</th>
-                <th>次回</th>
+                <th>試行回数</th>
+                <th>次回の実行予定</th>
                 <th>エラー</th>
                 <th>操作</th>
               </tr>
@@ -3175,38 +2446,37 @@ function JobsView({
               {jobs.map((job) => (
                 <tr key={job.id}>
                   <td>
-                    <strong>{job.jobType}</strong>
-                    <small className="mono">{job.id}</small>
+                    <strong>{Object.hasOwn(jobNames, job.jobType) ? jobNames[job.jobType] : "その他の処理"}</strong>
+                    {job.createdAt && <small>{formatDateTime(job.createdAt)}</small>}
                   </td>
                   <td>
-                    <StatusBadge status={job.state} />
+                    <StatusBadge status={job.state === "blocked" ? "needsReview" : job.state} />
                   </td>
                   <td>{job.attempt}</td>
-                  <td>{formatDateTime(job.nextAttemptAt)}</td>
+                  <td>{job.state === "queued" || job.state === "retry_waiting" ? formatDateTime(job.nextAttemptAt) : "—"}</td>
                   <td className="job-error">
                     {job.sanitizedError ? (
                       <>
-                        {aiFailureMessage(job.sanitizedError) || job.sanitizedError}
-                        {aiFailureMessage(job.sanitizedError) ? (
-                          <small className="mono">{job.sanitizedError}</small>
-                        ) : null}
+                        {aiFailureMessage(job.sanitizedError) ||
+                          (/[ぁ-んァ-ヿ一-龯]/.test(job.sanitizedError) ? job.sanitizedError : "処理を完了できませんでした。")}
+                        <details><summary>詳細</summary><small className="mono">{job.sanitizedError}<br />処理ID　{job.id}</small></details>
                       </>
                     ) : "—"}
                   </td>
                   <td>
                     <div className="row-actions">
-                      {job.jobType !== "gemini_answer_adjudication" && (
+                      {retryableJobStates.has(job.state) && job.jobType !== "gemini_answer_adjudication" && (
                         <Button
                           size="small"
                           variant="secondary"
-                          leadingIcon="retry"
+                          leadingIcon={aiInferenceJobs.has(job.jobType) ? "spark" : "retry"}
                           disabled={workingId === job.id}
                           onClick={() => void action(job, "retry")}
                         >
                           再試行
                         </Button>
                       )}
-                      {job.state === "queued" ? (
+                      {cancellableJobStates.has(job.state) ? (
                         <Button
                           size="small"
                           variant="quiet"
@@ -3226,8 +2496,8 @@ function JobsView({
       ) : (
         <EmptyState
           icon="check"
-          title="対応が必要な処理はありません"
-          description="処理の失敗や再照合が必要になると、ここに表示されます。"
+          title={filter === "all" ? "処理履歴はありません" : "対応が必要な処理はありません"}
+          description={filter === "all" ? "ひな形の作成や答案の採点を始めると、ここに表示されます。" : "完了した処理は「すべて」で確認できます。"}
         />
       )}
     </Card>

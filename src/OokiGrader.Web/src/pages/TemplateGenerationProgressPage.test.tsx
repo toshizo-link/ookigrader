@@ -91,6 +91,7 @@ describe("TemplateGenerationProgressPage", () => {
 
     expect(screen.getByText("最終確認を準備しました")).toBeVisible();
     expect(screen.getByRole("button", { name: "最終確認へ" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "最終確認へ" })).not.toHaveAccessibleDescription("AIを使用します");
   });
 
   it("keeps polling after a transient status request failure", () => {
@@ -120,7 +121,9 @@ describe("TemplateGenerationProgressPage", () => {
     expect(screen.getByText("エラーコード：AI_PROVIDER_UNAVAILABLE")).not.toBeVisible();
     fireEvent.click(screen.getByText("詳細"));
     expect(screen.getByText("エラーコード：AI_PROVIDER_UNAVAILABLE")).toBeVisible();
-    expect(screen.getByRole("button", { name: "失敗した項目を再試行" })).toBeEnabled();
+    const retry = screen.getByRole("button", { name: "失敗した項目を再試行" });
+    expect(retry).toBeEnabled();
+    expect(retry).toHaveAccessibleDescription("AIを使用します");
     expect(screen.queryByText(/画面を離れても処理は続きます|0問を抽出/)).not.toBeInTheDocument();
   });
 

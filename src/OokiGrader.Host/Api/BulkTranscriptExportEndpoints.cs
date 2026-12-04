@@ -576,7 +576,7 @@ public static class BulkTranscriptExportEndpoints
                 StatusCodes.Status410Gone,
                 "BULK_EXPORT_FILE_GONE",
                 "一括PDFの保存期間が終了しました",
-                "必要な場合は「採点結果・PDF」からもう一度作成してください。");
+                "必要な場合は「採点結果」からもう一度作成してください。");
         }
 
         if (fileObject.State != "available"
@@ -612,7 +612,7 @@ public static class BulkTranscriptExportEndpoints
                 StatusCodes.Status410Gone,
                 "BULK_EXPORT_FILE_GONE",
                 "一括PDFを保存領域で確認できません",
-                "必要な場合は「採点結果・PDF」からもう一度作成してください。");
+                "必要な場合は「採点結果」からもう一度作成してください。");
         }
 
         context.Response.Headers.CacheControl = "private, no-store";
